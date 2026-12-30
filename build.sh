@@ -52,6 +52,9 @@ else
     scripts/config --enable SATA_AHCI
     scripts/config --enable VMWARE_PVSCSI
     scripts/config --enable USB_STORAGE
+    scripts/config --enable EFI
+    scripts/config --enable EFI_STUB
+    scripts/config --enable EFIVAR_FS
     scripts/config --enable EXT4_FS
     scripts/config --enable VFAT_FS
     scripts/config --enable EXFAT_FS

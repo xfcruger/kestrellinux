@@ -19,7 +19,7 @@ sudo apt update && sudo apt install -y build-essential libncurses-dev bison flex
 
 Clone the repository and run the build script:
 ```bash
-git clone https://github.com
+git clone https://github.com/xfcruger/starkylinux.git
 cd starkylinux
 chmod +x build.sh
 ./build.sh

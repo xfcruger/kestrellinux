@@ -28,7 +28,7 @@ INITRAMFS_DIR="${WORK_DIR}/initramfs"
 
 echo "=== [1/6] Подготовка директорий ==="
 rm -rf "${WORK_DIR}"
-mkdir -p "${SRC_DIR}" "${CACHE_DIR}" "${ISO_DIR}/boot/grub" "${INITRAMFS_DIR}"/{bin,sbin,etc,lib,proc,sys,dev,usr/bin,usr/sbin,usr/share/udhcpc}
+mkdir -p "${SRC_DIR}" "${CACHE_DIR}" "${ISO_DIR}/boot/grub" "${INITRAMFS_DIR}"/{bin,sbin,etc,lib,root,tmp,proc,sys,dev,usr/bin,usr/sbin,usr/share/udhcpc}
 
 echo "=== [2/6] Ядро Linux ${KERNEL_VER} ==="
 if [ -f "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" ]; then
@@ -87,6 +87,7 @@ rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN*
 
 echo "=== [5/6] Настройка файловой системы и starky-pkg ==="
 cp -r "${ROOT_DIR}/rootfs/"* "${INITRAMFS_DIR}/"
+chmod 1777 "${INITRAMFS_DIR}/tmp"
 chmod +x "${INITRAMFS_DIR}/init"
 chmod +x "${INITRAMFS_DIR}/usr/bin/starky-pkg"
 chmod +x "${INITRAMFS_DIR}/usr/share/udhcpc/default.script"

@@ -8,7 +8,7 @@ A lightweight, minimalist Linux distribution built from scratch using the **Linu
 * **Package Manager:** `starky-pkg` (or `pkg`) with access to 15,000+ packages (`main` & `community`) and automatic dependency resolution
 * **Networking:** Automatic DHCP configuration on boot across all interfaces
 * **Bootloader:** GRUB2 (`loglevel=3`, clean ASCII boot screen)
-* **ISO Size:** ~27 MB
+* **ISO Size:** ~26.3 MB
 
 ## Building from Source
 

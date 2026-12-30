@@ -3,10 +3,10 @@
         "type": "file",
         "source": "/etc/starky-logo.txt",
         "color": {
-            "1": "light_cyan"
+            "1": "light_yellow"
         },
         "padding": {
-            "top": 3,
+            "top": 0,
             "right": 4
         }
     },

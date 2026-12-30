@@ -1,12 +1,16 @@
 #!/bin/sh
 
-DB_DIR="/var/lib/stkpkg/installed"
-CACHE_DIR="/var/cache/stkpkg"
-INDEX_DIR="/var/lib/stkpkg/index"
+DB_DIR="/var/lib/spkg/installed"
+CACHE_DIR="/var/cache/spkg"
+INDEX_DIR="/var/lib/spkg/index"
+CONF_FILE="/etc/spkg.conf"
 
 MIRROR_HOST=$(echo aHR0cHM6Ly9kbC1jZG4uYWxwaW5lbGludXgub3Jn | base64 -d)
 BASE_PATH="/alpine/latest-stable"
+REPOS="main community"
 ARCH="x86_64"
+
+[ -f "$CONF_FILE" ] && . "$CONF_FILE"
 
 mkdir -p "$DB_DIR" "$CACHE_DIR" "$INDEX_DIR" /tmp
 
@@ -17,11 +21,11 @@ fetch_file() {
 
 usage() {
     cat << USAGE_EOF
-stkpkg 2.3 - Package Manager for StarkyLinux
-Usage: stkpkg <command> [packages...]
+spkg 2.4 - Package Manager for StarkyLinux
+Usage: spkg <command> [packages...]
 
 Commands:
-  update                  Update package lists (main & community)
+  update                  Update package lists
   search [query]          Search available packages
   install <pkg1> [pkg2]   Install one or more packages with dependencies
   remove <pkg>            Remove an installed package
@@ -33,13 +37,15 @@ USAGE_EOF
 }
 
 update_repo() {
-    echo "-> Updating Alpine package indexes (main & community)..."
-    for REPO in main community; do
+    echo "-> Updating package indexes ($REPOS)..."
+    INDEX_FILES=""
+    for REPO in $REPOS; do
         URL="${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/APKINDEX.tar.gz"
         if fetch_file "${INDEX_DIR}/${REPO}.tar.gz" "$URL"; then
             mkdir -p "${INDEX_DIR}/${REPO}"
             tar -xzf "${INDEX_DIR}/${REPO}.tar.gz" -C "${INDEX_DIR}/${REPO}"
             rm -f "${INDEX_DIR}/${REPO}.tar.gz"
+            INDEX_FILES="$INDEX_FILES ${INDEX_DIR}/${REPO}/APKINDEX"
         else
             rm -f "${INDEX_DIR}/${REPO}.tar.gz"
             echo "Error: Failed to fetch ${REPO} index. Check internet connection."
@@ -48,15 +54,18 @@ update_repo() {
     done
 
     awk '/^P:/{p=substr($0,3)} /^V:/{v=substr($0,3)} /^T:/{t=substr($0,3); print p " (" v ") - " t}' \
-        "${INDEX_DIR}/main/APKINDEX" "${INDEX_DIR}/community/APKINDEX" | sort -u > "${INDEX_DIR}/ALL.list"
+        $INDEX_FILES | sort -u > "${INDEX_DIR}/ALL.list"
 
     echo "-> Updated! $(wc -l < "${INDEX_DIR}/ALL.list") packages available."
 }
 
 ensure_index() {
-    if [ ! -f "${INDEX_DIR}/main/APKINDEX" ] || [ ! -f "${INDEX_DIR}/community/APKINDEX" ]; then
-        update_repo
-    fi
+    for REPO in $REPOS; do
+        if [ ! -f "${INDEX_DIR}/${REPO}/APKINDEX" ]; then
+            update_repo
+            return
+        fi
+    done
 }
 
 install_one() {
@@ -75,6 +84,7 @@ install_one() {
     local APK_FILE=""
     local DL_URL=""
     local TMP_DIR=""
+    local ALL_INDEXES=""
 
     ensure_index
 
@@ -83,16 +93,18 @@ install_one() {
         return 0
     fi
 
-    for REPO in main community; do
-        local VER=$(awk -v pkg="$TARGET" '
-            $0 == "P:"pkg { f=1; next }
-            f && /^V:/ { print substr($0, 3); exit }
-            /^$/ { f=0 }
-        ' "${INDEX_DIR}/${REPO}/APKINDEX")
-        if [ -n "$VER" ]; then
-            FOUND_REPO="$REPO"
-            APK_VER="$VER"
-            break
+    for REPO in $REPOS; do
+        ALL_INDEXES="$ALL_INDEXES ${INDEX_DIR}/${REPO}/APKINDEX"
+        if [ -z "$FOUND_REPO" ]; then
+            local VER=$(awk -v pkg="$TARGET" '
+                $0 == "P:"pkg { f=1; next }
+                f && /^V:/ { print substr($0, 3); exit }
+                /^$/ { f=0 }
+            ' "${INDEX_DIR}/${REPO}/APKINDEX")
+            if [ -n "$VER" ]; then
+                FOUND_REPO="$REPO"
+                APK_VER="$VER"
+            fi
         fi
     done
 
@@ -132,7 +144,7 @@ install_one() {
                         if (arr[i] == target) { print cur; exit }
                     }
                 }
-            ' "${INDEX_DIR}/main/APKINDEX" "${INDEX_DIR}/community/APKINDEX")
+            ' $ALL_INDEXES)
             [ -n "$provider" ] && RESOLVED_DEPS="$RESOLVED_DEPS $provider"
         else
             RESOLVED_DEPS="$RESOLVED_DEPS $clean_dep"

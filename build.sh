@@ -26,13 +26,13 @@ CACHE_DIR="${ROOT_DIR}/cache"
 ISO_DIR="${WORK_DIR}/iso"
 INITRAMFS_DIR="${WORK_DIR}/initramfs"
 
-echo "=== [1/6] Подготовка директорий ==="
+echo "=== [1/6] Preparing directories ==="
 rm -rf "${WORK_DIR}"
 mkdir -p "${SRC_DIR}" "${CACHE_DIR}" "${ISO_DIR}/boot/grub" "${INITRAMFS_DIR}"/{bin,sbin,etc,lib,root,tmp,proc,sys,dev,usr/bin,usr/sbin,usr/share/udhcpc}
 
-echo "=== [2/6] Ядро Linux ${KERNEL_VER} ==="
+echo "=== [2/6] Building Linux Kernel ${KERNEL_VER} ==="
 if [ -f "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" ]; then
-    echo "-> Используем готовое ядро из кэша!"
+    echo "-> Using cached kernel!"
     cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
 else
     cd "${SRC_DIR}"
@@ -52,9 +52,9 @@ else
     cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
 fi
 
-echo "=== [3/6] BusyBox ${BUSYBOX_VER} ==="
+echo "=== [3/6] Building Static BusyBox ${BUSYBOX_VER} ==="
 if [ -d "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}" ]; then
-    echo "-> Используем готовый BusyBox из кэша!"
+    echo "-> Using cached BusyBox!"
     cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"
 else
     cd "${SRC_DIR}"
@@ -74,7 +74,7 @@ else
     cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"
 fi
 
-echo "=== [4/6] Интеграция базовой библиотеки musl ==="
+echo "=== [4/6] Integrating musl libc ==="
 if [ ! -f "${CACHE_DIR}/musl.apk" ]; then
     cd "${WORK_DIR}"
     wget -q "${ALPINE_MIRROR}/APKINDEX.tar.gz"
@@ -85,7 +85,7 @@ fi
 tar -xzf "${CACHE_DIR}/musl.apk" -C "${INITRAMFS_DIR}" 2>/dev/null || true
 rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN*
 
-echo "=== [5/6] Настройка файловой системы и starky-pkg ==="
+echo "=== [5/6] Configuring rootfs and starky-pkg ==="
 cp -r "${ROOT_DIR}/rootfs/"* "${INITRAMFS_DIR}/"
 chmod 1777 "${INITRAMFS_DIR}/tmp"
 chmod +x "${INITRAMFS_DIR}/init"
@@ -96,7 +96,7 @@ ln -sf starky-pkg "${INITRAMFS_DIR}/usr/bin/pkg"
 cd "${INITRAMFS_DIR}"
 find . -print0 | cpio --null -ov --format=newc 2>/dev/null | xz -9 --check=crc32 > "${ISO_DIR}/boot/initrd.img"
 
-echo "=== [6/6] Настройка GRUB и создание ISO ==="
+echo "=== [6/6] Configuring GRUB and creating ISO ==="
 cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
@@ -110,4 +110,4 @@ GRUB_EOF
 cd "${ROOT_DIR}"
 grub-mkrescue -o "${ISO_NAME}" "${ISO_DIR}" 2>/dev/null
 
-echo "=== Готово! Образ создан: ${ISO_NAME} ($(du -h "${ISO_NAME}" | cut -f1)) ==="
+echo "=== Done! Image created: ${ISO_NAME} ($(du -h "${ISO_NAME}" | cut -f1)) ==="

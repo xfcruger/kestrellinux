@@ -1,18 +1,20 @@
-# StarkyLinux 1.2 (x64)
+# StarkyLinux 1.7 (x64)
 
-A lightweight, minimalist Linux distribution built from scratch using the **Linux 6.8** kernel, **BusyBox**, and **musl libc**, featuring its own package manager **`starky-pkg`** directly connected to Alpine Linux repositories.
+A lightweight, minimalist Linux distribution built from scratch using the **Linux 6.8** kernel, **BusyBox**, and **musl libc**, featuring its own fast package manager **`starky-pkg`**, interactive setup wizard **`starky-setup`**, and bare-metal/VM disk installer **`starky-install`**.
 
 ## Features
-* **Kernel:** Linux 6.8
+* **Kernel:** Linux 6.8 (with NVMe, SATA/AHCI, USB, EXT4, VFAT, ACPI, DRM Framebuffer, Intel/Realtek Ethernet, Wi-Fi base, and VirtIO support)
 * **Userland:** Statically linked BusyBox 1.36.1 + musl libc
-* **Package Manager:** `starky-pkg` (or `pkg`) with access to 15,000+ packages (`main` & `community`) and automatic dependency resolution
-* **Networking:** Automatic DHCP configuration on boot across all interfaces
+* **Package Manager (`starky-pkg` 3.2 Turbo / `pkg`):** Direct access to 28,000+ packages (`main` & `community`), instant dependency lookup cache, 4-thread parallel downloads, `upgrade`, `autoremove`, and `info-remote`
+* **System Tools:**
+  * `starky-setup` — interactive first-time setup wizard (hostname, root password, scrollable timezone list, and starter pack)
+  * `starky-install` — automated UEFI (GPT) & Legacy BIOS (MBR) disk installer for SATA and NVMe drives
+* **Networking:** Automatic DHCP configuration and DNS fallback on boot across all network interfaces
 * **Bootloader:** GRUB2 (`loglevel=3`, clean ASCII boot screen)
-* **ISO Size:** ~26.3 MB
 
 ## Building from Source
 
-Install the required dependencies (Debian/Ubuntu):
+Install the required build dependencies (Debian/Ubuntu):
 ```bash
 sudo apt update && sudo apt install -y build-essential libncurses-dev bison flex libssl-dev libelf-dev bc wget cpio xz-utils grub-pc-bin grub-efi-amd64-bin xorriso mtools
 ```
@@ -25,18 +27,21 @@ chmod +x build.sh
 ./build.sh
 ```
 
-This will generate a bootable ISO image named `starkylinux_1.2-x64.iso`.
+This will generate a bootable ISO image named `starkylinux_1.7-x64.iso`.
 
-## Package Manager (`starky-pkg`)
-
-Once booted, install any package directly from the terminal:
+## Quick Start Commands
 
 ```sh
-starky-pkg update             # Update package index
-starky-pkg search fastfetch   # Search available packages
-starky-pkg install fastfetch  # Install package and dependencies
-starky-pkg remove fastfetch   # Remove an installed package
-starky-pkg list               # List installed packages
-starky-pkg info <pkg>         # Show package details
-starky-pkg clean              # Clear package cache
+starky-setup                      # Run interactive system configuration wizard
+starky-install                    # Install StarkyLinux to SATA/NVMe drive
+starky-pkg update                 # Update package index & fast lookup cache
+starky-pkg search fastfetch       # Search available packages
+starky-pkg show fastfetch         # View package details before installing
+starky-pkg install fastfetch git  # Install packages with parallel download
+starky-pkg upgrade                # Upgrade all installed packages
+starky-pkg autoremove             # Remove unused orphaned dependencies
+starky-pkg remove fastfetch       # Remove an installed package
+starky-pkg list                   # List installed packages
+starky-pkg info <pkg>             # Show installed package details
+starky-pkg clean                  # Clear package cache
 ```

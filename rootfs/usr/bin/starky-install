@@ -19,6 +19,20 @@ read -r CONFIRM
 PART_PREFIX="$DISK"
 echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
 
+ensure_dev_node() {
+    local DEV_PATH="$1"
+    local DEV_NAME=$(basename "$DEV_PATH")
+    blockdev --rereadpt "$DISK" 2>/dev/null || true
+    mdev -s 2>/dev/null || true
+    sleep 1
+    if [ ! -b "$DEV_PATH" ] && [ -f "/sys/class/block/$DEV_NAME/dev" ]; then
+        local MAJ_MIN=$(cat "/sys/class/block/$DEV_NAME/dev")
+        local MAJ=$(echo "$MAJ_MIN" | cut -d: -f1)
+        local MIN=$(echo "$MAJ_MIN" | cut -d: -f2)
+        mknod "$DEV_PATH" b "$MAJ" "$MIN"
+    fi
+}
+
 echo "-> Preparing disk and bootloader tools..."
 command -v mkfs.ext4 >/dev/null 2>&1 || starky-pkg install e2fsprogs
 
@@ -31,7 +45,8 @@ if [ -d /sys/firmware/efi ]; then
     echo "-> Detected UEFI mode. Partitioning $DISK (GPT)..."
     printf "g\nn\n1\n\n+256M\nt\n1\nn\n2\n\n\nw\n" | fdisk "$DISK" >/dev/null 2>&1
     sleep 1
-    mdev -s
+    ensure_dev_node "$EFI_PART"
+    ensure_dev_node "$ROOT_PART"
     mkfs.vfat -F32 "$EFI_PART" >/dev/null 2>&1
     mkfs.ext4 -F -q "$ROOT_PART"
 else
@@ -41,7 +56,7 @@ else
     echo "-> Detected Legacy BIOS mode. Partitioning $DISK (MBR)..."
     printf "o\nn\np\n1\n\n\na\nw\n" | fdisk "$DISK" >/dev/null 2>&1
     sleep 1
-    mdev -s
+    ensure_dev_node "$ROOT_PART"
     mkfs.ext4 -F -q "$ROOT_PART"
 fi
 

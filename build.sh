@@ -100,7 +100,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
 
-menuentry "StarkyLinux 1.2 (x64)" {
+menuentry "StarkyLinux 1.3 (x64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

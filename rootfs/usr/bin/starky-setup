@@ -88,7 +88,7 @@ echo ""
 printf "[4/4] Install recommended starter pack (fastfetch, nano, htop, curl)? [y/N]: "
 read -r INSTALL_STARTER
 if [ "$INSTALL_STARTER" = "y" ] || [ "$INSTALL_STARTER" = "Y" ]; then
-    spkg install fastfetch nano htop curl
+    starky-pkg install fastfetch nano htop curl
 fi
 
 echo ""

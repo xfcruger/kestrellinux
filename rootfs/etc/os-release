@@ -1,0 +1,5 @@
+NAME="StarkyLinux"
+VERSION="1.2"
+ID=starkylinux
+PRETTY_NAME="StarkyLinux 1.2 (x64)"
+HOME_URL="https://github.com/xfcruger/starkylinux"

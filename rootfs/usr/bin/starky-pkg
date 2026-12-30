@@ -1,0 +1,161 @@
+#!/bin/sh
+set -e
+
+DB_DIR="/var/lib/starky-pkg/installed"
+CACHE_DIR="/var/cache/starky-pkg"
+INDEX_FILE="/var/lib/starky-pkg/INDEX"
+CONF_FILE="/etc/starky-pkg.conf"
+
+REPO_HOST="https://githubusercontent.com"
+REPO_PATH="/xfcruger/starkylinux-packages/main"
+REPO_URL="${REPO_HOST}${REPO_PATH}"
+
+[ -f "$CONF_FILE" ] && . "$CONF_FILE"
+
+mkdir -p "$DB_DIR" "$CACHE_DIR" "$(dirname "$INDEX_FILE")"
+
+usage() {
+    cat << EOF
+starky-pkg 1.2 - Package Manager for StarkyLinux
+Usage: starky-pkg <command> [package]
+
+Commands:
+  update            Update package list from repository
+  search [query]    Search available packages
+  install <pkg>     Install a package and its dependencies
+  remove <pkg>      Remove an installed package
+  list              List installed packages
+  info <pkg>        Show installed package details
+  clean             Clear package cache
+EOF
+    exit 1
+}
+
+update_repo() {
+    echo "-> Updating package index from $REPO_URL..."
+    if wget -q -O "${INDEX_FILE}.tmp" "${REPO_URL}/INDEX"; then
+        mv "${INDEX_FILE}.tmp" "$INDEX_FILE"
+        echo "-> Package index updated ($(wc -l < "$INDEX_FILE") packages available)."
+    else
+        rm -f "${INDEX_FILE}.tmp"
+        echo "Error: Failed to fetch repository index. Check network connection."
+        exit 1
+    fi
+}
+
+search_pkgs() {
+    QUERY="$1"
+    [ ! -f "$INDEX_FILE" ] && update_repo
+    echo "Available packages:"
+    if [ -z "$QUERY" ]; then
+        cat "$INDEX_FILE"
+    else
+        grep -i "$QUERY" "$INDEX_FILE" || echo "  No matches found for '$QUERY'."
+    fi
+}
+
+install_pkg() {
+    TARGET="$1"
+    IS_DEP="$2"
+    [ -z "$TARGET" ] && usage
+
+    # Пропускаем, если пакет уже установлен или вшит в базовую систему (musl)
+    if [ -f "$DB_DIR/${TARGET}.info" ] || [ "$TARGET" = "musl" ]; then
+        [ -z "$IS_DEP" ] && echo "Package '$TARGET' is already installed."
+        return 0
+    fi
+
+    echo "-> Fetching $TARGET..."
+    PKG_FILE="$CACHE_DIR/${TARGET}.spkg"
+    if ! wget -q -O "$PKG_FILE" "${REPO_URL}/packages/${TARGET}.spkg"; then
+        rm -f "$PKG_FILE"
+        echo "Error: Package '$TARGET' not found in repository."
+        exit 1
+    fi
+
+    TMP_DIR=$(mktemp -d)
+    if ! tar -xJf "$PKG_FILE" -C "$TMP_DIR" 2>/dev/null; then
+        rm -rf "$TMP_DIR" "$PKG_FILE"
+        echo "Error: Corrupted package archive for '$TARGET'."
+        exit 1
+    fi
+
+    if [ ! -f "$TMP_DIR/PKGINFO" ] || [ ! -d "$TMP_DIR/data" ]; then
+        rm -rf "$TMP_DIR" "$PKG_FILE"
+        echo "Error: Invalid package structure for '$TARGET'."
+        exit 1
+    fi
+
+    NAME=""
+    VERSION=""
+    DESC=""
+    DEPS=""
+    . "$TMP_DIR/PKGINFO"
+
+    # Сначала рекурсивно ставим все зависимости
+    if [ -n "$DEPS" ]; then
+        for DEP in $DEPS; do
+            install_pkg "$DEP" "1"
+        done
+    fi
+
+    echo "-> Installing $NAME ($VERSION)..."
+    cd "$TMP_DIR/data"
+    find . \( -type f -o -type l \) | sed 's|^\.||' > "$DB_DIR/${NAME}.files"
+    cp "$TMP_DIR/PKGINFO" "$DB_DIR/${NAME}.info"
+    cp -a ./* / 2>/dev/null || true
+
+    rm -rf "$TMP_DIR" "$PKG_FILE"
+    echo "-> $NAME ($VERSION) installed!"
+}
+
+remove_pkg() {
+    NAME="$1"
+    [ -z "$NAME" ] && usage
+
+    if [ ! -f "$DB_DIR/${NAME}.files" ]; then
+        echo "Error: Package '$NAME' is not installed."
+        exit 1
+    fi
+
+    echo "-> Removing $NAME..."
+    while IFS= read -r FILE; do
+        if [ -n "$FILE" ] && [ -e "$FILE" -o -L "$FILE" ]; then
+            rm -f "$FILE"
+            rmdir -p "$(dirname "$FILE")" 2>/dev/null || true
+        fi
+    done < "$DB_DIR/${NAME}.files"
+
+    rm -f "$DB_DIR/${NAME}.files" "$DB_DIR/${NAME}.info"
+    echo "-> $NAME removed."
+}
+
+list_pkgs() {
+    echo "Installed packages:"
+    for info in "$DB_DIR"/*.info; do
+        [ -e "$info" ] || { echo "  (none)"; return; }
+        . "$info"
+        echo "  - $NAME ($VERSION): $DESC"
+    done
+}
+
+info_pkg() {
+    NAME="$1"
+    [ -z "$NAME" ] && usage
+    if [ ! -f "$DB_DIR/${NAME}.info" ]; then
+        echo "Error: Package '$NAME' is not installed."
+        exit 1
+    fi
+    cat "$DB_DIR/${NAME}.info"
+}
+
+case "$1" in
+    update)      update_repo ;;
+    search)      search_pkgs "$2" ;;
+    install|add) install_pkg "$2" ;;
+    remove|del)  remove_pkg "$2" ;;
+    list)        list_pkgs ;;
+    info)        info_pkg "$2" ;;
+    clean)       rm -rf "$CACHE_DIR"/* && echo "Cache cleared." ;;
+    *)           usage ;;
+esac

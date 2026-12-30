@@ -12,6 +12,8 @@ K_HOST      := cdn.kernel.org
 K_PATH      := pub/linux/kernel/v6.x/linux-$(KERNEL_VER).tar.xz
 B_HOST      := busybox.net
 B_PATH      := downloads/busybox-$(BUSYBOX_VER).tar.bz2
+A_HOST      := dl-cdn.alpinelinux.org
+A_PATH      := alpine/latest-stable/main/x86_64
 
 KERNEL_TAR  := $(BUILD_DIR)/linux-$(KERNEL_VER).tar.xz
 BUSYBOX_TAR := $(BUILD_DIR)/busybox-$(BUSYBOX_VER).tar.bz2
@@ -53,9 +55,16 @@ $(INITRAMFS)/bin/busybox: $(BUSYBOX_TAR)
 
 initramfs: busybox $(INITRD)
 $(INITRD): $(ROOTFS_FILES) $(INITRAMFS)/bin/busybox
-> mkdir -p $(INITRAMFS)/proc $(INITRAMFS)/sys $(INITRAMFS)/dev $(INITRAMFS)/etc $(INITRAMFS)/root $(INITRAMFS)/run $(INITRAMFS)/tmp $(INITRAMFS)/var/log
+> mkdir -p $(INITRAMFS)/proc $(INITRAMFS)/sys $(INITRAMFS)/dev $(INITRAMFS)/etc $(INITRAMFS)/root $(INITRAMFS)/run $(INITRAMFS)/tmp $(INITRAMFS)/var/log $(INITRAMFS)/var/lib/stpkg
+> @[ -x "$(INITRAMFS)/var/lib/stpkg/apk.static" ] || ( \
+>   PKG=$$(wget -qO- "http://$(A_HOST)/$(A_PATH)/APKINDEX.tar.gz" | tar -xzO APKINDEX | awk '/^P:apk-tools-static$$/{f=1} f&&/^V:/{print "apk-tools-static-"substr($$0,3)".apk"; exit}') && \
+>   wget -qO "$(BUILD_DIR)/apk.apk" "http://$(A_HOST)/$(A_PATH)/$$PKG" && \
+>   tar -xizf "$(BUILD_DIR)/apk.apk" -C "$(BUILD_DIR)" sbin/apk.static && \
+>   mv "$(BUILD_DIR)/sbin/apk.static" "$(INITRAMFS)/var/lib/stpkg/apk.static" && \
+>   chmod +x "$(INITRAMFS)/var/lib/stpkg/apk.static" && \
+>   rm -rf "$(BUILD_DIR)/apk.apk" "$(BUILD_DIR)/sbin" )
 > cp -a rootfs/. $(INITRAMFS)/
-> chmod +x $(INITRAMFS)/init $(INITRAMFS)/bin/* 2>/dev/null || true
+> chmod +x $(INITRAMFS)/init $(INITRAMFS)/bin/* $(INITRAMFS)/var/lib/stpkg/apk.static 2>/dev/null || true
 > [ -e $(INITRAMFS)/etc/udhcpc.script ] && chmod +x $(INITRAMFS)/etc/udhcpc.script || true
 > rm -f $(INITRAMFS)/linuxrc
 > cd $(INITRAMFS) && find . -print0 | cpio --null -ov --format=newc | gzip -9 > $(INITRD)
@@ -66,7 +75,7 @@ $(ISO): $(BZIMAGE) $(INITRD)
 > mkdir -p $(ISO_DIR)/boot/grub
 > cp $(BZIMAGE) $(ISO_DIR)/boot/bzImage
 > cp $(INITRD) $(ISO_DIR)/boot/initramfs.cpio.gz
-> printf 'set timeout=2\nset default=0\n\nmenuentry "StrangeBox v0.2" {\n    linux /boot/bzImage quiet loglevel=0\n    initrd /boot/initramfs.cpio.gz\n}\n' > $(ISO_DIR)/boot/grub/grub.cfg
+> printf 'set timeout=2\nset default=0\n\nmenuentry "StrangeBox v0.3" {\n    linux /boot/bzImage quiet loglevel=0\n    initrd /boot/initramfs.cpio.gz\n}\n' > $(ISO_DIR)/boot/grub/grub.cfg
 > grub-mkrescue -o $(ISO) $(ISO_DIR)
 > @echo "=== Built: $(ISO) ==="
 

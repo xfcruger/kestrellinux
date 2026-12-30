@@ -39,7 +39,26 @@ kernel: download $(BZIMAGE)
 $(BZIMAGE): $(KERNEL_TAR)
 > @[ -d "$(KERNEL_SRC)" ] || tar -xf $(KERNEL_TAR) -C $(BUILD_DIR)
 > $(MAKE) -C $(KERNEL_SRC) defconfig
-> $(KERNEL_SRC)/scripts/config --file $(KERNEL_SRC)/.config --disable CONFIG_WERROR
+> $(KERNEL_SRC)/scripts/config --file $(KERNEL_SRC)/.config \
+>   --disable CONFIG_WERROR \
+>   --enable CONFIG_EFI \
+>   --enable CONFIG_EFI_STUB \
+>   --enable CONFIG_FB \
+>   --enable CONFIG_FB_EFI \
+>   --enable CONFIG_FB_VESA \
+>   --enable CONFIG_FRAMEBUFFER_CONSOLE \
+>   --enable CONFIG_DRM \
+>   --enable CONFIG_DRM_SIMPLEDRM \
+>   --enable CONFIG_USB_XHCI_HCD \
+>   --enable CONFIG_USB_EHCI_HCD \
+>   --enable CONFIG_HID_GENERIC \
+>   --enable CONFIG_USB_HID \
+>   --enable CONFIG_BLK_DEV_NVME \
+>   --enable CONFIG_SATA_AHCI \
+>   --enable CONFIG_E1000E \
+>   --enable CONFIG_IGB \
+>   --enable CONFIG_R8169
+> $(MAKE) -C $(KERNEL_SRC) olddefconfig
 > $(MAKE) -C $(KERNEL_SRC) -j$(NPROC) CC="gcc -std=gnu11" bzImage
 > cp $(KERNEL_SRC)/arch/x86/boot/bzImage $(BZIMAGE)
 
@@ -75,7 +94,7 @@ $(ISO): $(BZIMAGE) $(INITRD)
 > mkdir -p $(ISO_DIR)/boot/grub
 > cp $(BZIMAGE) $(ISO_DIR)/boot/bzImage
 > cp $(INITRD) $(ISO_DIR)/boot/initramfs.cpio.gz
-> printf 'set timeout=2\nset default=0\n\nmenuentry "StrangeBox v0.3" {\n    linux /boot/bzImage quiet loglevel=0\n    initrd /boot/initramfs.cpio.gz\n}\n' > $(ISO_DIR)/boot/grub/grub.cfg
+> printf 'set timeout=3\nset default=0\n\nmenuentry "StrangeBox v0.3" {\n    linux /boot/bzImage quiet loglevel=0 console=tty0\n    initrd /boot/initramfs.cpio.gz\n}\n' > $(ISO_DIR)/boot/grub/grub.cfg
 > grub-mkrescue -o $(ISO) $(ISO_DIR)
 > @echo "=== Built: $(ISO) ==="
 

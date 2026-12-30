@@ -9,6 +9,12 @@ ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
 KERNEL_VER="6.8.12"
 BUSYBOX_VER="1.36.1"
 
+K_HOST="https://kernel.org"
+K_PATH="/pub/linux/kernel/v6.x/linux-${KERNEL_VER}.tar.xz"
+
+B_HOST="https://busybox.net"
+B_PATH="/downloads/busybox-${BUSYBOX_VER}.tar.bz2"
+
 ROOT_DIR="$(pwd)"
 WORK_DIR="${ROOT_DIR}/build"
 ISO_DIR="${WORK_DIR}/iso"
@@ -23,7 +29,7 @@ mkdir -p "${WORK_DIR}/src"
 cd "${WORK_DIR}/src"
 
 if [ ! -f "linux-${KERNEL_VER}.tar.xz" ]; then
-    wget --show-progress "https://kernel.org"
+    wget --show-progress "${K_HOST}${K_PATH}"
 fi
 tar -xf "linux-${KERNEL_VER}.tar.xz"
 cd "linux-${KERNEL_VER}"
@@ -38,7 +44,7 @@ cp arch/x86/boot/bzImage "${ISO_DIR}/boot/vmlinuz"
 echo "=== [3/5] Сборка статического BusyBox ${BUSYBOX_VER} ==="
 cd "${WORK_DIR}/src"
 if [ ! -f "busybox-${BUSYBOX_VER}.tar.bz2" ]; then
-    wget --show-progress "https://busybox.net"
+    wget --show-progress "${B_HOST}${B_PATH}"
 fi
 tar -xf "busybox-${BUSYBOX_VER}.tar.bz2"
 cd "busybox-${BUSYBOX_VER}"

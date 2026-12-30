@@ -9,11 +9,11 @@ MIRROR_HOST=$(echo aHR0cHM6Ly9kbC1jZG4uYWxwaW5lbGludXgub3Jn | base64 -d)
 BASE_PATH="/alpine/latest-stable"
 ARCH="x86_64"
 
-mkdir -p "$DB_DIR" "$CACHE_DIR" "$INDEX_DIR"
+mkdir -p "$DB_DIR" "$CACHE_DIR" "$INDEX_DIR" /tmp
 
 usage() {
     cat << EOF
-starky-pkg 2.0 - Direct Alpine-compatible Package Manager for StarkyLinux
+starky-pkg 2.1 - Direct Alpine-compatible Package Manager for StarkyLinux
 Usage: starky-pkg <command> [package]
 
 Commands:
@@ -102,15 +102,16 @@ install_pkg() {
 
     RESOLVED_DEPS=""
     for dep in $RAW_DEPS; do
-        clean_dep=$(echo "$dep" | sed 's/[<>=].*//')
+        clean_dep=$(echo "$dep" | sed 's/[<>=~].*//')
         case "$clean_dep" in
-            musl|so:libc.musl-x86_64.so.1|/bin/sh|/usr/bin/env) continue ;;
+            ""|musl|so:libc.musl-x86_64.so.1|/bin/sh|/usr/bin/env|!* ) continue ;;
         esac
 
-        if echo "$clean_dep" | grep -q '^so:'; then
+        if echo "$clean_dep" | grep -qE '^(so:|cmd:|pc:)'; then
             provider=$(awk -v target="$clean_dep" '
+                /^$/ { cur = "" }
                 /^P:/ { cur = substr($0, 3) }
-                /^p:/ {
+                /^p:/ && cur != "" {
                     n = split(substr($0, 3), arr, " ")
                     for (i = 1; i <= n; i++) {
                         sub(/=.*/, "", arr[i])
@@ -125,9 +126,13 @@ install_pkg() {
     done
 
     for dep_pkg in $(echo "$RESOLVED_DEPS" | tr ' ' '\n' | sort -u); do
+        [ -z "$dep_pkg" ] && continue
         [ "$dep_pkg" = "$TARGET" ] && continue
         install_pkg "$dep_pkg" "1"
     done
+
+    # Повторная проверка: вдруг зависимость уже поставилась на предыдущем шаге
+    [ -f "$DB_DIR/${TARGET}.info" ] && return 0
 
     APK_FILE="${TARGET}-${APK_VER}.apk"
     DL_URL="${MIRROR_HOST}${BASE_PATH}/${FOUND_REPO}/${ARCH}/${APK_FILE}"

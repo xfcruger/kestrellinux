@@ -85,7 +85,9 @@ resolve_deps_list() {
             ""|musl|so:libc.musl-x86_64.so.1|/bin/sh|/usr/bin/env|!* ) continue ;;
         esac
 
-        if echo "$clean_dep" | grep -qE '^(so:|cmd:|pc:)'; then
+        if grep -q "^P:${clean_dep}$" $ALL_INDEXES; then
+            RESOLVED="$RESOLVED $clean_dep"
+        else
             local provider=$(awk -v target="$clean_dep" '
                 /^$/ { cur = "" }
                 /^P:/ { cur = substr($0, 3) }
@@ -98,8 +100,6 @@ resolve_deps_list() {
                 }
             ' $ALL_INDEXES)
             [ -n "$provider" ] && RESOLVED="$RESOLVED $provider"
-        else
-            RESOLVED="$RESOLVED $clean_dep"
         fi
     done
     echo "$RESOLVED" | tr ' ' '\n' | sort -u | tr '\n' ' '

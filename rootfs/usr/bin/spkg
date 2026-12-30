@@ -21,13 +21,14 @@ fetch_file() {
 
 usage() {
     cat << USAGE_EOF
-spkg 2.4 - Package Manager for StarkyLinux
+spkg 2.5 - Package Manager for StarkyLinux
 Usage: spkg <command> [packages...]
 
 Commands:
   update                  Update package lists
   search [query]          Search available packages
   install <pkg1> [pkg2]   Install one or more packages with dependencies
+  upgrade                 Upgrade all installed packages
   remove <pkg>            Remove an installed package
   list                    List installed packages
   info <pkg>              Show installed package details
@@ -71,6 +72,7 @@ ensure_index() {
 install_one() {
     local TARGET="$1"
     local IS_DEP="$2"
+    local FORCE="$3"
     local FOUND_REPO=""
     local APK_VER=""
     local IDX_FILE=""
@@ -88,9 +90,11 @@ install_one() {
 
     ensure_index
 
-    if [ -f "$DB_DIR/${TARGET}.info" ] || [ "$TARGET" = "musl" ]; then
-        [ -z "$IS_DEP" ] && echo "Package '$TARGET' is already installed."
-        return 0
+    if [ -z "$FORCE" ]; then
+        if [ -f "$DB_DIR/${TARGET}.info" ] || [ "$TARGET" = "musl" ]; then
+            [ -z "$IS_DEP" ] && echo "Package '$TARGET' is already installed."
+            return 0
+        fi
     fi
 
     for REPO in $REPOS; do
@@ -157,7 +161,9 @@ install_one() {
         install_one "$dep_pkg" "1"
     done
 
-    [ -f "$DB_DIR/${TARGET}.info" ] && return 0
+    if [ -z "$FORCE" ] && [ -f "$DB_DIR/${TARGET}.info" ]; then
+        return 0
+    fi
 
     APK_FILE="${TARGET}-${APK_VER}.apk"
     DL_URL="${MIRROR_HOST}${BASE_PATH}/${FOUND_REPO}/${ARCH}/${APK_FILE}"
@@ -194,6 +200,29 @@ install_many() {
     for pkg in "$@"; do
         install_one "$pkg"
     done
+}
+
+upgrade_pkgs() {
+    update_repo
+    UPDATED=0
+    for info in "$DB_DIR"/*.info; do
+        [ -e "$info" ] || { echo "No packages installed."; return; }
+        NAME=""
+        VERSION=""
+        REPO=""
+        . "$info"
+        NEW_VER=$(awk -v pkg="$NAME" '
+            $0 == "P:"pkg { f=1; next }
+            f && /^V:/ { print substr($0, 3); exit }
+            /^$/ { f=0 }
+        ' "${INDEX_DIR}/${REPO}/APKINDEX")
+        if [ -n "$NEW_VER" ] && [ "$NEW_VER" != "$VERSION" ]; then
+            echo "-> Upgrading $NAME: $VERSION -> $NEW_VER"
+            install_one "$NAME" "1" "1"
+            UPDATED=$((UPDATED + 1))
+        fi
+    done
+    [ "$UPDATED" -eq 0 ] && echo "All packages are up to date."
 }
 
 search_pkgs() {
@@ -250,6 +279,7 @@ case "$CMD" in
     update)      update_repo ;;
     search)      search_pkgs "$1" ;;
     install|add) install_many "$@" ;;
+    upgrade)     upgrade_pkgs ;;
     remove|del)  remove_pkg "$1" ;;
     list)        list_pkgs ;;
     info)        info_pkg "$1" ;;

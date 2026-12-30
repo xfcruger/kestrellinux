@@ -82,7 +82,7 @@ resolve_deps_list() {
     for dep in $RAW_DEPS; do
         local clean_dep=$(echo "$dep" | sed 's/[<>=~].*//')
         case "$clean_dep" in
-            ""|musl|so:libc.musl-x86_64.so.1|/bin/sh|/usr/bin/env|!* ) continue ;;
+            ""|musl|busybox|busybox-binsh|alpine-baselayout|alpine-keys|openrc|so:libc.musl-x86_64.so.1|/bin/sh|/usr/bin/env|!* ) continue ;;
         esac
 
         if grep -q "^P:${clean_dep}$" $ALL_INDEXES; then
@@ -104,6 +104,7 @@ resolve_deps_list() {
     done
     echo "$RESOLVED" | tr ' ' '\n' | sort -u | tr '\n' ' '
 }
+
 
 info_remote() {
     local TARGET="$1"
@@ -141,6 +142,7 @@ Description:  $DESC
 Dependencies: ${DEPS:-none}
 INFO_REMOTE_EOF
 }
+
 install_one() {
     local TARGET="$1"
     local IS_DEP="$2"
@@ -159,6 +161,10 @@ install_one() {
             return 0
         fi
     fi
+    
+    case "$TARGET" in
+        musl|busybox|busybox-binsh|alpine-baselayout|alpine-keys|openrc) return 0 ;;
+    esac
 
     for REPO in $REPOS; do
         local VER=$(awk -v pkg="$TARGET" '

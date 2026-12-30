@@ -70,8 +70,9 @@ if ! mount "$ROOT_PART" /mnt/target; then
 fi
 
 if [ "$BOOT_MODE" = "UEFI" ]; then
-    mkdir -p /mnt/target/boot/efi
-    mount "$EFI_PART" /mnt/target/boot/efi
+    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --removable --no-nvram || { echo "Error: GRUB UEFI install failed."; exit 1; }
+else
+    chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot --force "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
 fi
 
 echo "-> Copying StarkyLinux 1.6 system files..."

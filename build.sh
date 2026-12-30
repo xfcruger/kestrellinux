@@ -2,7 +2,7 @@
 set -e
 
 DISTRO_NAME="starkylinux"
-VERSION="1.4"
+VERSION="1.5"
 ARCH="x64"
 ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
 
@@ -89,12 +89,14 @@ fi
 tar -xzf "${CACHE_DIR}/musl.apk" -C "${INITRAMFS_DIR}" 2>/dev/null || true
 rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN*
 
-echo "=== [5/6] Configuring rootfs, spkg, and installer ==="
+echo "=== [5/6] Configuring rootfs, spkg, and tools ==="
 cp -r "${ROOT_DIR}/rootfs/"* "${INITRAMFS_DIR}/"
 chmod 1777 "${INITRAMFS_DIR}/tmp"
+chmod 600 "${INITRAMFS_DIR}/etc/shadow"
 chmod +x "${INITRAMFS_DIR}/init"
 chmod +x "${INITRAMFS_DIR}/usr/bin/spkg"
 chmod +x "${INITRAMFS_DIR}/usr/bin/starky-install"
+chmod +x "${INITRAMFS_DIR}/usr/bin/starky-setup"
 chmod +x "${INITRAMFS_DIR}/usr/share/udhcpc/default.script"
 ln -sf spkg "${INITRAMFS_DIR}/usr/bin/pkg"
 
@@ -106,7 +108,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
 
-menuentry "StarkyLinux 1.4 (x86_64)" {
+menuentry "StarkyLinux 1.5 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

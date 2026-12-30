@@ -18,8 +18,9 @@ sudo apt update && sudo apt install -y build-essential libncurses-dev bison flex
 
 Run the build script:
 ```bash
-chmod +x build.sh
-./build.sh
+git clone https://github.com/xfcruger/starkylinux.git
+cd starkylinux
+chmod +x build.sh && ./build.sh
 ```
 This will generate a bootable ISO image named `starkylinux_1.0-x64.iso`.
 

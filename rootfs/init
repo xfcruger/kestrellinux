@@ -23,8 +23,7 @@ cat << 'EOF'
   ___) | || (_| | |  |   <| |_| | |___| | | | | |_| |>  < 
  |____/ \__\__,_|_|  |_|\_\\__, |_____|_|_| |_|\__,_/_/\_\
                            |___/                          
-        Welcome to StarkyLinux 1.1! (Minimal x64)
-        Commands: starky-pkg (or pkg), poweroff, reboot
+        Welcome to StarkyLinux 1.2! (Minimal x64)
 
 EOF
 

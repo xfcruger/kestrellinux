@@ -1,4 +1,4 @@
-**## Installation
+## Installation
 
 ### Prerequisites
 - Linux x86_64 host with `gcc`, `make`, `wget`, `tar`, `cpio`, `gzip`, `grub-mkrescue`, `qemu-system-x86_64`

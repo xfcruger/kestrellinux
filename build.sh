@@ -49,6 +49,21 @@ else
     scripts/config --enable USB_STORAGE
     scripts/config --enable EXT4_FS
     scripts/config --enable VFAT_FS
+    scripts/config --enable ACPI
+    scripts/config --enable DRM
+    scripts/config --enable DRM_FBDEV_EMULATION
+    scripts/config --enable DRM_SIMPLEDRM
+    scripts/config --enable DRM_VMWGFX
+    scripts/config --enable E1000
+    scripts/config --enable E1000E
+    scripts/config --enable R8169
+    scripts/config --enable CFG80211
+    scripts/config --enable MAC80211
+    scripts/config --enable HID_GENERIC
+    scripts/config --enable USB_HID
+    scripts/config --enable VIRTIO_PCI
+    scripts/config --enable VIRTIO_BLK
+    scripts/config --enable VIRTIO_NET
     scripts/config --disable DEBUG_INFO
     make olddefconfig
     make -j$(nproc) CC="gcc -std=gnu11" bzImage

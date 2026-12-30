@@ -85,13 +85,13 @@ fi
 tar -xzf "${CACHE_DIR}/musl.apk" -C "${INITRAMFS_DIR}" 2>/dev/null || true
 rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN*
 
-echo "=== [5/6] Configuring rootfs and starky-pkg ==="
+echo "=== [5/6] Configuring rootfs and spkg ==="
 cp -r "${ROOT_DIR}/rootfs/"* "${INITRAMFS_DIR}/"
 chmod 1777 "${INITRAMFS_DIR}/tmp"
 chmod +x "${INITRAMFS_DIR}/init"
-chmod +x "${INITRAMFS_DIR}/usr/bin/starky-pkg"
+chmod +x "${INITRAMFS_DIR}/usr/bin/spkg"
 chmod +x "${INITRAMFS_DIR}/usr/share/udhcpc/default.script"
-ln -sf starky-pkg "${INITRAMFS_DIR}/usr/bin/pkg"
+ln -sf spkg "${INITRAMFS_DIR}/usr/bin/pkg"
 
 cd "${INITRAMFS_DIR}"
 find . -print0 | cpio --null -ov --format=newc 2>/dev/null | xz -9 --check=crc32 > "${ISO_DIR}/boot/initrd.img"

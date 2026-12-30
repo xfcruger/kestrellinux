@@ -44,6 +44,7 @@ if [ -d /sys/firmware/efi ]; then
     command -v mkfs.vfat >/dev/null 2>&1 || starky-pkg install dosfstools
     starky-pkg install grub grub-efi efibootmgr
     echo "-> Detected UEFI mode. Partitioning $DISK (GPT)..."
+    dd if=/dev/zero of="$DISK" bs=1M count=2 >/dev/null 2>&1 || true
     printf "label: gpt\nsize=256M, type=U\ntype=L\n" | sfdisk --force "$DISK" >/dev/null 2>&1
     sleep 1
     ensure_dev_node "$EFI_PART"
@@ -55,6 +56,7 @@ else
     ROOT_PART="${PART_PREFIX}1"
     starky-pkg install grub grub-bios
     echo "-> Detected Legacy BIOS mode. Partitioning $DISK (MBR)..."
+    dd if=/dev/zero of="$DISK" bs=1M count=2 >/dev/null 2>&1 || true
     printf "label: dos\ntype=83, bootable\n" | sfdisk --force "$DISK" >/dev/null 2>&1
     sleep 1
     ensure_dev_node "$ROOT_PART"
@@ -107,14 +109,10 @@ mount --bind /proc /mnt/target/proc
 mount --bind /sys /mnt/target/sys
 
 if [ "$BOOT_MODE" = "UEFI" ]; then
-    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=StarkyLinux --removable || { echo "Error: GRUB UEFI install failed."; exit 1; }
+    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --removable || { echo "Error: GRUB UEFI install failed."; exit 1; }
 else
-    chroot /mnt/target grub-install --target=i386-pc "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
+    chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot --force "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
 fi
-
-cat << EOF > /mnt/target/boot/grub/grub.cfg
-set timeout=3
-set default=0
 
 cat << EOF > /mnt/target/boot/grub/grub.cfg
 set timeout=3

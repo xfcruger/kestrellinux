@@ -1,0 +1,49 @@
+#!/bin/sh
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin
+export HOME=/root
+export TERM=xterm
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+
+mkdir -p /dev/pts /dev/shm /run /tmp /var/log
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+
+dmesg -n 1
+
+hostname strangebox
+
+ip link set lo up
+NET_IF=$(ip -o link show | awk -F': ' '$2 != "lo" {print $2; exit}')
+
+if [ -n "$NET_IF" ]; then
+    ip link set "$NET_IF" up
+    if [ -x /etc/udhcpc.script ]; then
+        udhcpc -i "$NET_IF" -s /etc/udhcpc.script -b -q >/dev/null 2>&1 &
+    fi
+fi
+
+BOOT_TIME=$(awk '{print $1"s"}' /proc/uptime)
+
+cat << 'BANNER'
+   _____ __                             ____            
+  / ___// /__________ _____  ____ ____ / __ )____  _  __
+  \__ \/ __/ ___/ __ `/ __ \/ __ `/ _ \/ __  / __ \| |/_/
+ ___/ / /_/ /  / /_/ / / / / /_/ /  __/ /_/ / /_/ />  <  
+/____/\__/_/   \__,_/_/ /_/\__, /\___/_____/\____/_/|_|  
+                          /____/                         
+
+  Minimal Linux (Kernel + BusyBox) | v0.2 + spkg
+BANNER
+printf "  System started in %s\n\n" "${BOOT_TIME}"
+
+while true; do
+    setsid cttyhack /bin/sh -c 'stty sane; exec /bin/sh -l'
+    printf "\n[!] Shell exited. Respawning...\n"
+    sleep 1
+done

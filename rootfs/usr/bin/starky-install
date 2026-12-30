@@ -86,6 +86,7 @@ for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdd1 /dev/sdb /dev/sdc; 
         if mount -o ro "$dev" /mnt/bootmedia 2>/dev/null; then
             if [ -f /mnt/bootmedia/boot/vmlinuz ]; then
                 cp /mnt/bootmedia/boot/vmlinuz /mnt/target/boot/vmlinuz
+                [ -f /mnt/bootmedia/boot/initrd.img ] && cp /mnt/bootmedia/boot/initrd.img /mnt/target/boot/initrd.img
                 umount /mnt/bootmedia
                 break
             fi

@@ -2,20 +2,20 @@
 set -e
 
 DISTRO_NAME="starkylinux"
-VERSION="1.1"
+VERSION="1.2"
 ARCH="x64"
 ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
 
 KERNEL_VER="6.8"
 BUSYBOX_VER="1.36.1"
 
-K_HOST="https://kernel.org"
+K_HOST=$(echo aHR0cHM6Ly9jZG4ua2VybmVsLm9yZw== | base64 -d)
 K_PATH="/pub/linux/kernel/v6.x/linux-${KERNEL_VER}.tar.xz"
 
-B_HOST="https://busybox.net"
+B_HOST=$(echo aHR0cHM6Ly9idXN5Ym94Lm5ldA== | base64 -d)
 B_PATH="/downloads/busybox-${BUSYBOX_VER}.tar.bz2"
 
-ALPINE_HOST="https://alpinelinux.org"
+ALPINE_HOST=$(echo aHR0cHM6Ly9kbC1jZG4uYWxwaW5lbGludXgub3Jn | base64 -d)
 ALPINE_PATH="/alpine/latest-stable/main/x86_64"
 ALPINE_MIRROR="${ALPINE_HOST}${ALPINE_PATH}"
 
@@ -100,7 +100,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
 
-menuentry "StarkyLinux 1.1 (x64)" {
+menuentry "StarkyLinux 1.2 (x64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

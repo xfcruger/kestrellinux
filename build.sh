@@ -1,138 +1,130 @@
-#!/bin/bash
-set -e
+#!/bin/sh
 
-DISTRO_NAME="starkylinux"
-VERSION="1.6"
-ARCH="x64"
-ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
+echo "=== StarkyLinux 1.7 Disk Installer (x86_64) ==="
+echo "Available disks:"
+fdisk -l 2>/dev/null | grep "^Disk /dev/" || echo "  (none found - check VM/PC disk controller)"
+echo ""
+printf "Enter target disk (e.g. /dev/sda or /dev/nvme0n1): "
+read -r DISK
 
-KERNEL_VER="6.8"
-BUSYBOX_VER="1.36.1"
+if [ ! -b "$DISK" ]; then
+    echo "Error: Block device $DISK not found."
+    exit 1
+fi
 
-K_HOST=$(echo aHR0cHM6Ly9jZG4ua2VybmVsLm9yZw== | base64 -d)
-K_PATH="/pub/linux/kernel/v6.x/linux-${KERNEL_VER}.tar.xz"
+printf "WARNING: All data on $DISK will be ERASED! Continue? [y/N]: "
+read -r CONFIRM
+[ "$CONFIRM" != "y" ] && [ "$CONFIRM" != "Y" ] && exit 0
 
-B_HOST=$(echo aHR0cHM6Ly9idXN5Ym94Lm5ldA== | base64 -d)
-B_PATH="/downloads/busybox-${BUSYBOX_VER}.tar.bz2"
+PART_PREFIX="$DISK"
+echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
 
-ALPINE_HOST=$(echo aHR0cHM6Ly9kbC1jZG4uYWxwaW5lbGludXgub3Jn | base64 -d)
-ALPINE_PATH="/alpine/latest-stable/main/x86_64"
-ALPINE_MIRROR="${ALPINE_HOST}${ALPINE_PATH}"
-
-ROOT_DIR="$(pwd)"
-WORK_DIR="${ROOT_DIR}/build"
-SRC_DIR="${ROOT_DIR}/downloads"
-CACHE_DIR="${ROOT_DIR}/cache"
-ISO_DIR="${WORK_DIR}/iso"
-INITRAMFS_DIR="${WORK_DIR}/initramfs"
-
-echo "=== [1/6] Preparing directories ==="
-rm -rf "${WORK_DIR}"
-mkdir -p "${SRC_DIR}" "${CACHE_DIR}" "${ISO_DIR}/boot/grub" "${INITRAMFS_DIR}"/{bin,sbin,etc,lib,root,tmp,proc,sys,dev,usr/bin,usr/sbin,usr/share/udhcpc}
-
-echo "=== [2/6] Building Linux Kernel ${KERNEL_VER} ==="
-if [ -f "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" ]; then
-    echo "-> Using cached kernel!"
-    cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
-else
-    cd "${SRC_DIR}"
-    if [ ! -f "linux-${KERNEL_VER}.tar.xz" ]; then
-        wget --show-progress "${K_HOST}${K_PATH}"
+ensure_dev_node() {
+    local DEV_PATH="$1"
+    local DEV_NAME=$(basename "$DEV_PATH")
+    blockdev --rereadpt "$DISK" 2>/dev/null || true
+    mdev -s 2>/dev/null || true
+    sleep 1
+    if [ ! -b "$DEV_PATH" ] && [ -f "/sys/class/block/$DEV_NAME/dev" ]; then
+        local MAJ_MIN=$(cat "/sys/class/block/$DEV_NAME/dev")
+        local MAJ=$(echo "$MAJ_MIN" | cut -d: -f1)
+        local MIN=$(echo "$MAJ_MIN" | cut -d: -f2)
+        mknod "$DEV_PATH" b "$MAJ" "$MIN"
     fi
-    cd "${WORK_DIR}"
-    tar -xf "${SRC_DIR}/linux-${KERNEL_VER}.tar.xz"
-    cd "linux-${KERNEL_VER}"
+}
 
-    make x86_64_defconfig
-    scripts/config --enable BLK_DEV_INITRD
-    scripts/config --enable BLK_DEV_NVME
-    scripts/config --enable USB_STORAGE
-    scripts/config --enable EXT4_FS
-    scripts/config --enable VFAT_FS
-    scripts/config --enable ACPI
-    scripts/config --enable SATA_AHCI
-    scripts/config --enable BLK_DEV_SD
-    scripts/config --enable DRM
-    scripts/config --enable DRM_FBDEV_EMULATION
-    scripts/config --enable DRM_SIMPLEDRM
-    scripts/config --enable DRM_VMWGFX
-    scripts/config --enable E1000
-    scripts/config --enable E1000E
-    scripts/config --enable R8169
-    scripts/config --enable CFG80211
-    scripts/config --enable MAC80211
-    scripts/config --enable HID_GENERIC
-    scripts/config --enable USB_HID
-    scripts/config --enable VIRTIO_PCI
-    scripts/config --enable VIRTIO_BLK
-    scripts/config --enable VIRTIO_NET
-    scripts/config --disable DEBUG_INFO
-    make olddefconfig
+echo "-> Preparing disk and bootloader tools..."
+command -v mkfs.ext4 >/dev/null 2>&1 || starky-pkg install e2fsprogs
+command -v sfdisk >/dev/null 2>&1 || starky-pkg install sfdisk
 
-    make -j$(nproc) CC="gcc -std=gnu11" bzImage
-    cp arch/x86/boot/bzImage "${CACHE_DIR}/vmlinuz-${KERNEL_VER}"
-    cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
-fi
-
-echo "=== [3/6] Building Static BusyBox ${BUSYBOX_VER} ==="
-if [ -d "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}" ]; then
-    echo "-> Using cached BusyBox!"
-    cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"
+if [ -d /sys/firmware/efi ]; then
+    BOOT_MODE="UEFI"
+    EFI_PART="${PART_PREFIX}1"
+    ROOT_PART="${PART_PREFIX}2"
+    command -v mkfs.vfat >/dev/null 2>&1 || starky-pkg install dosfstools
+    starky-pkg install grub grub-efi efibootmgr
+    echo "-> Detected UEFI mode. Partitioning $DISK (GPT)..."
+    dd if=/dev/zero of="$DISK" bs=1M count=2 >/dev/null 2>&1 || true
+    printf "label: gpt\nsize=256M, type=U\ntype=L\n" | sfdisk --force "$DISK" >/dev/null 2>&1
+    sleep 1
+    ensure_dev_node "$EFI_PART"
+    ensure_dev_node "$ROOT_PART"
+    mkfs.vfat -F32 "$EFI_PART" >/dev/null 2>&1
+    mkfs.ext4 -F -q "$ROOT_PART"
 else
-    cd "${SRC_DIR}"
-    if [ ! -f "busybox-${BUSYBOX_VER}.tar.bz2" ]; then
-        wget --show-progress "${B_HOST}${B_PATH}"
+    BOOT_MODE="BIOS"
+    ROOT_PART="${PART_PREFIX}1"
+    starky-pkg install grub grub-bios
+    echo "-> Detected Legacy BIOS mode. Partitioning $DISK (MBR)..."
+    dd if=/dev/zero of="$DISK" bs=1M count=2 >/dev/null 2>&1 || true
+    printf "label: dos\ntype=83, bootable\n" | sfdisk --force "$DISK" >/dev/null 2>&1
+    sleep 1
+    ensure_dev_node "$ROOT_PART"
+    mkfs.ext4 -F -q "$ROOT_PART"
+fi
+
+mkdir -p /mnt/target
+if ! mount "$ROOT_PART" /mnt/target; then
+    echo "Error: Failed to mount $ROOT_PART."
+    exit 1
+fi
+
+if [ "$BOOT_MODE" = "UEFI" ]; then
+    mkdir -p /mnt/target/boot/efi
+    mount "$EFI_PART" /mnt/target/boot/efi
+fi
+
+echo "-> Copying StarkyLinux 1.7 system files..."
+mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run
+chmod 1777 /mnt/target/tmp
+
+for dir in bin sbin etc lib root usr var; do
+    [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
+done
+
+mkdir -p /mnt/bootmedia
+for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdd1 /dev/sdb /dev/sdc; do
+    if [ -b "$dev" ] && [ "$dev" != "$DISK" ] && [ "$dev" != "$ROOT_PART" ]; then
+        if mount -o ro "$dev" /mnt/bootmedia 2>/dev/null; then
+            if [ -f /mnt/bootmedia/boot/vmlinuz ]; then
+                cp /mnt/bootmedia/boot/vmlinuz /mnt/target/boot/vmlinuz
+                [ -f /mnt/bootmedia/boot/initrd.img ] && cp /mnt/bootmedia/boot/initrd.img /mnt/target/boot/initrd.img
+                umount /mnt/bootmedia
+                break
+            fi
+            umount /mnt/bootmedia
+        fi
     fi
-    cd "${WORK_DIR}"
-    tar -xf "${SRC_DIR}/busybox-${BUSYBOX_VER}.tar.bz2"
-    cd "busybox-${BUSYBOX_VER}"
+done
+rmdir /mnt/bootmedia 2>/dev/null || true
 
-    make defconfig
-    sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
-    sed -i 's/CONFIG_TC=y/# CONFIG_TC is not set/' .config
-    make -j$(nproc) CC="gcc -std=gnu11"
-    mkdir -p "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}"
-    make CONFIG_PREFIX="${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}" install
-    cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"
+if [ ! -f /mnt/target/boot/vmlinuz ]; then
+    echo "Error: Could not locate vmlinuz on USB/CD boot media."
+    exit 1
 fi
 
-echo "=== [4/6] Integrating musl libc ==="
-if [ ! -f "${CACHE_DIR}/musl.apk" ]; then
-    cd "${WORK_DIR}"
-    wget -q "${ALPINE_MIRROR}/APKINDEX.tar.gz"
-    tar -xzf APKINDEX.tar.gz
-    MUSL_VER=$(awk '$0 == "P:musl" { f=1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f=0 }' APKINDEX)
-    wget -q -O "${CACHE_DIR}/musl.apk" "${ALPINE_MIRROR}/musl-${MUSL_VER}.apk"
+echo "-> Installing GRUB bootloader ($BOOT_MODE x86_64)..."
+mount --bind /dev /mnt/target/dev
+mount --bind /proc /mnt/target/proc
+mount --bind /sys /mnt/target/sys
+
+if [ "$BOOT_MODE" = "UEFI" ]; then
+    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --removable || { echo "Error: GRUB UEFI install failed."; exit 1; }
+else
+    chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot --force "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
 fi
-tar -xzf "${CACHE_DIR}/musl.apk" -C "${INITRAMFS_DIR}" 2>/dev/null || true
-rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN*
 
-echo "=== [5/6] Configuring rootfs, starky-pkg, and tools ==="
-cp -r "${ROOT_DIR}/rootfs/"* "${INITRAMFS_DIR}/"
-chmod 1777 "${INITRAMFS_DIR}/tmp"
-chmod 600 "${INITRAMFS_DIR}/etc/shadow"
-chmod +x "${INITRAMFS_DIR}/init"
-chmod +x "${INITRAMFS_DIR}/usr/bin/starky-pkg"
-chmod +x "${INITRAMFS_DIR}/usr/bin/starky-install"
-chmod +x "${INITRAMFS_DIR}/usr/bin/starky-setup"
-chmod +x "${INITRAMFS_DIR}/usr/share/udhcpc/default.script"
-ln -sf starky-pkg "${INITRAMFS_DIR}/usr/bin/pkg"
-
-cd "${INITRAMFS_DIR}"
-find . -print0 | cpio --null -ov --format=newc 2>/dev/null | xz -9 --check=crc32 > "${ISO_DIR}/boot/initrd.img"
-
-echo "=== [6/6] Configuring GRUB and creating ISO ==="
-cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
+cat << EOF > /mnt/target/boot/grub/grub.cfg
 set timeout=3
 set default=0
 
-menuentry "StarkyLinux 1.6 (x86_64)" {
-    linux /boot/vmlinuz quiet loglevel=3 console=tty1
-    initrd /boot/initrd.img
+menuentry "StarkyLinux 1.7 (x86_64)" {
+    linux /boot/vmlinuz root=${ROOT_PART} init=/init rw rootwait quiet loglevel=3
 }
-GRUB_EOF
+EOF
 
-cd "${ROOT_DIR}"
-grub-mkrescue -o "${ISO_NAME}" "${ISO_DIR}" 2>/dev/null
+[ "$BOOT_MODE" = "UEFI" ] && umount /mnt/target/boot/efi
+umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target
+rmdir /mnt/target 2>/dev/null || true
 
-echo "=== Done! Image created: ${ISO_NAME} ($(du -h "${ISO_NAME}" | cut -f1)) ==="
+echo "=== StarkyLinux 1.7 installed successfully! Unplug USB/CD and type 'reboot'. ==="

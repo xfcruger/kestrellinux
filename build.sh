@@ -6,7 +6,7 @@ VERSION="1.0"
 ARCH="x64"
 ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
 
-KERNEL_VER="6.8.12"
+KERNEL_VER="6.8"
 BUSYBOX_VER="1.36.1"
 
 K_HOST="https://kernel.org"

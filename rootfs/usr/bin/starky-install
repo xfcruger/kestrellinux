@@ -1,9 +1,8 @@
 #!/bin/sh
-set -e
 
 echo "=== StarkyLinux 1.4 Disk Installer (x86_64) ==="
 echo "Available disks:"
-lsblk 2>/dev/null || fdisk -l | grep "^Disk /dev/"
+fdisk -l 2>/dev/null | grep "^Disk /dev/" || echo "  (none found - check VM/PC disk controller)"
 echo ""
 printf "Enter target disk (e.g. /dev/sda or /dev/nvme0n1): "
 read -r DISK
@@ -20,15 +19,19 @@ read -r CONFIRM
 PART_PREFIX="$DISK"
 echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
 
-# Определяем режим загрузки ПК: UEFI или Legacy BIOS
+# Ensure filesystem tools are available
+command -v mkfs.ext4 >/dev/null 2>&1 || spkg install e2fsprogs
+
+# Detect UEFI or Legacy BIOS mode
 if [ -d /sys/firmware/efi ]; then
     BOOT_MODE="UEFI"
     EFI_PART="${PART_PREFIX}1"
     ROOT_PART="${PART_PREFIX}2"
     echo "-> Detected UEFI mode. Partitioning $DISK (GPT)..."
+    command -v mkfs.vfat >/dev/null 2>&1 || spkg install dosfstools
     printf "g\nn\n1\n\n+256M\nt\n1\nn\n2\n\n\nw\n" | fdisk "$DISK" >/dev/null 2>&1
     sleep 1
-    mkfs.vfat -F32 "$EFI_PART" >/dev/null 2>&1 || mkdosfs -F32 "$EFI_PART"
+    mkfs.vfat -F32 "$EFI_PART" >/dev/null 2>&1
     mkfs.ext4 -F -q "$ROOT_PART"
 else
     BOOT_MODE="BIOS"
@@ -55,7 +58,7 @@ for dir in bin sbin etc lib root usr var; do
     [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
 done
 
-# Поиск загрузочного носителя (USB-флешка или CD-ROM) для копирования ядра
+# Locate boot media (USB or CD-ROM) to copy the kernel
 mkdir -p /mnt/bootmedia
 for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdd1 /dev/sdb /dev/sdc; do
     if [ -b "$dev" ] && [ "$dev" != "$DISK" ] && [ "$dev" != "$ROOT_PART" ]; then
@@ -81,7 +84,7 @@ mount --bind /proc /mnt/target/proc
 mount --bind /sys /mnt/target/sys
 
 if [ "$BOOT_MODE" = "UEFI" ]; then
-    spkg install grub grub-efi efibootmgr dosfstools
+    spkg install grub grub-efi efibootmgr
     cp -a /usr/sbin/grub* /usr/bin/grub* /usr/lib/grub /mnt/target/usr/ 2>/dev/null || true
     chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=StarkyLinux --removable
 else

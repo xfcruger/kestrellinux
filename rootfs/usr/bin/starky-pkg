@@ -13,7 +13,7 @@ mkdir -p "$DB_DIR" "$CACHE_DIR" "$INDEX_DIR" /tmp
 
 usage() {
     cat << EOF
-starky-pkg 2.1 - Direct Alpine-compatible Package Manager for StarkyLinux
+starky-pkg 1.3 - Direct Alpine-compatible Package Manager for StarkyLinux
 Usage: starky-pkg <command> [package]
 
 Commands:

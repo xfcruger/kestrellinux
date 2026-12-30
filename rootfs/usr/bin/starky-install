@@ -1,0 +1,105 @@
+#!/bin/sh
+set -e
+
+echo "=== StarkyLinux 1.4 Disk Installer (x86_64) ==="
+echo "Available disks:"
+lsblk 2>/dev/null || fdisk -l | grep "^Disk /dev/"
+echo ""
+printf "Enter target disk (e.g. /dev/sda or /dev/nvme0n1): "
+read -r DISK
+
+if [ ! -b "$DISK" ]; then
+    echo "Error: Block device $DISK not found."
+    exit 1
+fi
+
+printf "WARNING: All data on $DISK will be ERASED! Continue? [y/N]: "
+read -r CONFIRM
+[ "$CONFIRM" != "y" ] && [ "$CONFIRM" != "Y" ] && exit 0
+
+PART_PREFIX="$DISK"
+echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
+
+# Определяем режим загрузки ПК: UEFI или Legacy BIOS
+if [ -d /sys/firmware/efi ]; then
+    BOOT_MODE="UEFI"
+    EFI_PART="${PART_PREFIX}1"
+    ROOT_PART="${PART_PREFIX}2"
+    echo "-> Detected UEFI mode. Partitioning $DISK (GPT)..."
+    printf "g\nn\n1\n\n+256M\nt\n1\nn\n2\n\n\nw\n" | fdisk "$DISK" >/dev/null 2>&1
+    sleep 1
+    mkfs.vfat -F32 "$EFI_PART" >/dev/null 2>&1 || mkdosfs -F32 "$EFI_PART"
+    mkfs.ext4 -F -q "$ROOT_PART"
+else
+    BOOT_MODE="BIOS"
+    ROOT_PART="${PART_PREFIX}1"
+    echo "-> Detected Legacy BIOS mode. Partitioning $DISK (MBR)..."
+    printf "o\nn\np\n1\n\n\na\nw\n" | fdisk "$DISK" >/dev/null 2>&1
+    sleep 1
+    mkfs.ext4 -F -q "$ROOT_PART"
+fi
+
+mkdir -p /mnt/target
+mount "$ROOT_PART" /mnt/target
+
+if [ "$BOOT_MODE" = "UEFI" ]; then
+    mkdir -p /mnt/target/boot/efi
+    mount "$EFI_PART" /mnt/target/boot/efi
+fi
+
+echo "-> Copying StarkyLinux 1.4 system files..."
+mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run
+chmod 1777 /mnt/target/tmp
+
+for dir in bin sbin etc lib root usr var; do
+    [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
+done
+
+# Поиск загрузочного носителя (USB-флешка или CD-ROM) для копирования ядра
+mkdir -p /mnt/bootmedia
+for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdd1 /dev/sdb /dev/sdc; do
+    if [ -b "$dev" ] && [ "$dev" != "$DISK" ] && [ "$dev" != "$ROOT_PART" ]; then
+        if mount -o ro "$dev" /mnt/bootmedia 2>/dev/null; then
+            if [ -f /mnt/bootmedia/boot/vmlinuz ]; then
+                cp /mnt/bootmedia/boot/vmlinuz /mnt/target/boot/vmlinuz
+                umount /mnt/bootmedia
+                break
+            fi
+            umount /mnt/bootmedia
+        fi
+    fi
+done
+
+if [ ! -f /mnt/target/boot/vmlinuz ]; then
+    echo "Error: Could not locate vmlinuz on USB/CD boot media."
+    exit 1
+fi
+
+echo "-> Installing GRUB bootloader ($BOOT_MODE x86_64)..."
+mount --bind /dev /mnt/target/dev
+mount --bind /proc /mnt/target/proc
+mount --bind /sys /mnt/target/sys
+
+if [ "$BOOT_MODE" = "UEFI" ]; then
+    spkg install grub grub-efi efibootmgr dosfstools
+    cp -a /usr/sbin/grub* /usr/bin/grub* /usr/lib/grub /mnt/target/usr/ 2>/dev/null || true
+    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=StarkyLinux --removable
+else
+    spkg install grub grub-bios
+    cp -a /usr/sbin/grub* /usr/bin/grub* /usr/lib/grub /mnt/target/usr/ 2>/dev/null || true
+    chroot /mnt/target grub-install --target=i386-pc "$DISK"
+fi
+
+cat << EOF > /mnt/target/boot/grub/grub.cfg
+set timeout=3
+set default=0
+
+menuentry "StarkyLinux 1.4 (x86_64)" {
+    linux /boot/vmlinuz root=${ROOT_PART} rw quiet loglevel=3
+}
+EOF
+
+[ "$BOOT_MODE" = "UEFI" ] && umount /mnt/target/boot/efi
+umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target
+
+echo "=== StarkyLinux 1.4 installed successfully! Unplug USB/CD and type 'reboot'. ==="

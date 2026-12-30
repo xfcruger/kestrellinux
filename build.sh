@@ -22,55 +22,67 @@ ALPINE_MIRROR="${ALPINE_HOST}${ALPINE_PATH}"
 ROOT_DIR="$(pwd)"
 WORK_DIR="${ROOT_DIR}/build"
 SRC_DIR="${ROOT_DIR}/downloads"
+CACHE_DIR="${ROOT_DIR}/cache"
 ISO_DIR="${WORK_DIR}/iso"
 INITRAMFS_DIR="${WORK_DIR}/initramfs"
 
 echo "=== [1/6] Подготовка директорий ==="
 rm -rf "${WORK_DIR}"
-mkdir -p "${SRC_DIR}" "${ISO_DIR}/boot/grub" "${INITRAMFS_DIR}"/{bin,sbin,etc,lib,proc,sys,dev,usr/bin,usr/sbin,usr/share/udhcpc}
+mkdir -p "${SRC_DIR}" "${CACHE_DIR}" "${ISO_DIR}/boot/grub" "${INITRAMFS_DIR}"/{bin,sbin,etc,lib,proc,sys,dev,usr/bin,usr/sbin,usr/share/udhcpc}
 
-echo "=== [2/6] Скачивание и сборка ядра Linux ${KERNEL_VER} ==="
-cd "${SRC_DIR}"
-if [ ! -f "linux-${KERNEL_VER}.tar.xz" ]; then
-    wget --show-progress "${K_HOST}${K_PATH}"
+echo "=== [2/6] Ядро Linux ${KERNEL_VER} ==="
+if [ -f "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" ]; then
+    echo "-> Используем готовое ядро из кэша!"
+    cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
+else
+    cd "${SRC_DIR}"
+    if [ ! -f "linux-${KERNEL_VER}.tar.xz" ]; then
+        wget --show-progress "${K_HOST}${K_PATH}"
+    fi
+    cd "${WORK_DIR}"
+    tar -xf "${SRC_DIR}/linux-${KERNEL_VER}.tar.xz"
+    cd "linux-${KERNEL_VER}"
+
+    make x86_64_defconfig
+    scripts/config --enable BLK_DEV_INITRD
+    scripts/config --disable DEBUG_INFO
+    make olddefconfig
+    make -j$(nproc) CC="gcc -std=gnu11" bzImage
+    cp arch/x86/boot/bzImage "${CACHE_DIR}/vmlinuz-${KERNEL_VER}"
+    cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
 fi
 
-cd "${WORK_DIR}"
-tar -xf "${SRC_DIR}/linux-${KERNEL_VER}.tar.xz"
-cd "linux-${KERNEL_VER}"
+echo "=== [3/6] BusyBox ${BUSYBOX_VER} ==="
+if [ -d "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}" ]; then
+    echo "-> Используем готовый BusyBox из кэша!"
+    cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"
+else
+    cd "${SRC_DIR}"
+    if [ ! -f "busybox-${BUSYBOX_VER}.tar.bz2" ]; then
+        wget --show-progress "${B_HOST}${B_PATH}"
+    fi
+    cd "${WORK_DIR}"
+    tar -xf "${SRC_DIR}/busybox-${BUSYBOX_VER}.tar.bz2"
+    cd "busybox-${BUSYBOX_VER}"
 
-make x86_64_defconfig
-scripts/config --enable BLK_DEV_INITRD
-scripts/config --disable DEBUG_INFO
-make olddefconfig
-make -j$(nproc) CC="gcc -std=gnu11" bzImage
-cp arch/x86/boot/bzImage "${ISO_DIR}/boot/vmlinuz"
-
-echo "=== [3/6] Сборка статического BusyBox ${BUSYBOX_VER} ==="
-cd "${SRC_DIR}"
-if [ ! -f "busybox-${BUSYBOX_VER}.tar.bz2" ]; then
-    wget --show-progress "${B_HOST}${B_PATH}"
+    make defconfig
+    sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
+    sed -i 's/CONFIG_TC=y/# CONFIG_TC is not set/' .config
+    make -j$(nproc) CC="gcc -std=gnu11"
+    mkdir -p "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}"
+    make CONFIG_PREFIX="${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}" install
+    cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"
 fi
-
-cd "${WORK_DIR}"
-tar -xf "${SRC_DIR}/busybox-${BUSYBOX_VER}.tar.bz2"
-cd "busybox-${BUSYBOX_VER}"
-
-make defconfig
-sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
-sed -i 's/CONFIG_TC=y/# CONFIG_TC is not set/' .config
-make -j$(nproc) CC="gcc -std=gnu11"
-make CONFIG_PREFIX="${INITRAMFS_DIR}" install
 
 echo "=== [4/6] Интеграция базовой библиотеки musl ==="
-cd "${WORK_DIR}"
-mkdir -p musl_tmp
-cd musl_tmp
-wget -q "${ALPINE_MIRROR}/APKINDEX.tar.gz"
-tar -xzf APKINDEX.tar.gz
-MUSL_VER=$(awk '$0 == "P:musl" { f=1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f=0 }' APKINDEX)
-wget -q "${ALPINE_MIRROR}/musl-${MUSL_VER}.apk"
-tar -xzf "musl-${MUSL_VER}.apk" -C "${INITRAMFS_DIR}" 2>/dev/null || true
+if [ ! -f "${CACHE_DIR}/musl.apk" ]; then
+    cd "${WORK_DIR}"
+    wget -q "${ALPINE_MIRROR}/APKINDEX.tar.gz"
+    tar -xzf APKINDEX.tar.gz
+    MUSL_VER=$(awk '$0 == "P:musl" { f=1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f=0 }' APKINDEX)
+    wget -q -O "${CACHE_DIR}/musl.apk" "${ALPINE_MIRROR}/musl-${MUSL_VER}.apk"
+fi
+tar -xzf "${CACHE_DIR}/musl.apk" -C "${INITRAMFS_DIR}" 2>/dev/null || true
 rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN*
 
 echo "=== [5/6] Настройка файловой системы и starky-pkg ==="

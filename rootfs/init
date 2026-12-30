@@ -22,17 +22,22 @@ echo "0 0 0 0" > /proc/sys/kernel/printk 2>/dev/null || true
 dmesg -n 1
 hostname strangebox
 
-ip link set lo up
-NET_IF=$(ip -o link show | awk -F': ' '{sub(/@.*/, "", $2); if ($2 != "lo" && $2 !~ /^(sit|tunl|ip6tnl)/) {print $2; exit}}')
+ip link set lo up 2>/dev/null || true
+NET_IF=$(ip link show | awk -F': ' '
+    /^[0-9]+:/ {
+        sub(/@.*/, "", $2)
+        if ($2 != "lo" && $2 !~ /^(sit|tunl|ip6tnl)/) { print $2; exit }
+    }')
 
 if [ -n "$NET_IF" ]; then
-    ip link set "$NET_IF" up
+    ip link set "$NET_IF" up 2>/dev/null || true
     if command -v udhcpc >/dev/null 2>&1 && [ -x /etc/udhcpc.script ]; then
-        udhcpc -i "$NET_IF" -s /etc/udhcpc.script -b -q >/dev/null 2>&1 &
+        udhcpc -i "$NET_IF" -s /etc/udhcpc.script -b >/dev/null 2>&1 &
     fi
 fi
 
-BOOT_TIME=$(awk '{print $1"s"}' /proc/uptime)
+read -r BOOT_TIME _ < /proc/uptime 2>/dev/null || BOOT_TIME=?
+BOOT_TIME="${BOOT_TIME:-?}s"
 
 printf "\033[2J\033[H"
 cat << 'BANNER'
@@ -46,6 +51,7 @@ cat << 'BANNER'
 BANNER
 printf "System started in %s\n\n" "${BOOT_TIME}"
 
+# PID 1 must never exit (kernel panic). Shutdown via: poweroff -f
 while true; do
     setsid cttyhack /bin/sh -c 'stty sane 2>/dev/null; exec /bin/sh -l'
     printf "\n[!] Shell exited. Respawning...\n"

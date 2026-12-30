@@ -19,16 +19,15 @@ read -r CONFIRM
 PART_PREFIX="$DISK"
 echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
 
-# Install filesystem & bootloader tools before copying rootfs
 echo "-> Preparing disk and bootloader tools..."
-command -v mkfs.ext4 >/dev/null 2>&1 || spkg install e2fsprogs
+command -v mkfs.ext4 >/dev/null 2>&1 || starky-pkg install e2fsprogs
 
 if [ -d /sys/firmware/efi ]; then
     BOOT_MODE="UEFI"
     EFI_PART="${PART_PREFIX}1"
     ROOT_PART="${PART_PREFIX}2"
-    command -v mkfs.vfat >/dev/null 2>&1 || spkg install dosfstools
-    spkg install grub grub-efi efibootmgr
+    command -v mkfs.vfat >/dev/null 2>&1 || starky-pkg install dosfstools
+    starky-pkg install grub grub-efi efibootmgr
     echo "-> Detected UEFI mode. Partitioning $DISK (GPT)..."
     printf "g\nn\n1\n\n+256M\nt\n1\nn\n2\n\n\nw\n" | fdisk "$DISK" >/dev/null 2>&1
     sleep 1
@@ -38,7 +37,7 @@ if [ -d /sys/firmware/efi ]; then
 else
     BOOT_MODE="BIOS"
     ROOT_PART="${PART_PREFIX}1"
-    spkg install grub grub-bios
+    starky-pkg install grub grub-bios
     echo "-> Detected Legacy BIOS mode. Partitioning $DISK (MBR)..."
     printf "o\nn\np\n1\n\n\na\nw\n" | fdisk "$DISK" >/dev/null 2>&1
     sleep 1
@@ -65,7 +64,6 @@ for dir in bin sbin etc lib root usr var; do
     [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
 done
 
-# Locate boot media (USB or CD-ROM) to copy the kernel
 mkdir -p /mnt/bootmedia
 for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdd1 /dev/sdb /dev/sdc; do
     if [ -b "$dev" ] && [ "$dev" != "$DISK" ] && [ "$dev" != "$ROOT_PART" ]; then

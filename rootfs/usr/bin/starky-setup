@@ -31,28 +31,57 @@ if [ "$SET_PASS" = "y" ] || [ "$SET_PASS" = "Y" ]; then
 fi
 echo ""
 
-# 3. Timezone
-echo "[3/4] Select Timezone:"
-echo "  1) UTC (Default)"
-echo "  2) Europe/Moscow (UTC+3)"
-echo "  3) Asia/Yakutsk (UTC+9)"
-echo "  4) Custom POSIX TZ string (e.g. EST5EDT)"
-printf "Choice [1-4]: "
-read -r TZ_CHOICE
+# 3. Timezone with interactive scrollable list ('L' to view, 'q' to exit list)
+TZ_LIST="
+1|UTC (UTC+0)|UTC0
+2|Europe/London (UTC+0)|GMT0
+3|Europe/Berlin, Paris, Rome (UTC+1)|CET-1
+4|Europe/Kaliningrad, Kyiv (UTC+2)|EET-2
+5|Europe/Moscow, St. Petersburg, Minsk (UTC+3)|MSK-3
+6|Asia/Dubai, Samara (UTC+4)|SAMT-4
+7|Asia/Yekaterinburg, Tashkent (UTC+5)|YEKT-5
+8|Asia/Omsk, Almaty (UTC+6)|OMST-6
+9|Asia/Krasnoyarsk, Novosibirsk, Bangkok (UTC+7)|KRAT-7
+10|Asia/Irkutsk, Beijing, Singapore (UTC+8)|IRKT-8
+11|Asia/Yakutsk, Tokyo, Seoul (UTC+9)|YAKT-9
+12|Asia/Vladivostok, Sydney (UTC+10)|VLAT-10
+13|Asia/Magadan, Sakhalin (UTC+11)|MAGT-11
+14|Asia/Kamchatka, Auckland (UTC+12)|PETT-12
+15|America/New_York, Toronto (UTC-5)|EST5
+16|America/Chicago, Mexico City (UTC-6)|CST6
+17|America/Denver, Phoenix (UTC-7)|MST7
+18|America/Los_Angeles, Vancouver (UTC-8)|PST8
+19|America/Sao_Paulo, Buenos Aires (UTC-3)|BRT3
+"
 
-case "$TZ_CHOICE" in
-    2) TZ_VAL="MSK-3" ;;
-    3) TZ_VAL="YAKT-9" ;;
-    4)
-        printf "Enter POSIX TZ string: "
-        read -r TZ_VAL
-        ;;
-    *) TZ_VAL="UTC0" ;;
-esac
+echo "[3/4] Timezone Selection:"
+echo "  Popular: [1] UTC  |  [5] Moscow (UTC+3)  |  [11] Yakutsk (UTC+9)"
+echo "  Press 'L' to view all timezones (press 'q' inside list to return)"
+echo ""
+
+while true; do
+    printf "Enter timezone number [1-19] or 'L' to list all: "
+    read -r TZ_INPUT
+
+    if [ "$TZ_INPUT" = "l" ] || [ "$TZ_INPUT" = "L" ]; then
+        echo "$TZ_LIST" | awk -F'|' 'NF==3 { printf "  %2s) %-42s [%s]\n", $1, $2, $3 }' | more
+        echo ""
+        continue
+    fi
+
+    MATCH=$(echo "$TZ_LIST" | awk -F'|' -v id="$TZ_INPUT" '$1 == id { print $2 "|" $3; exit }')
+    if [ -n "$MATCH" ]; then
+        TZ_NAME=$(echo "$MATCH" | cut -d'|' -f1)
+        TZ_VAL=$(echo "$MATCH" | cut -d'|' -f2)
+        break
+    else
+        echo "Invalid choice. Enter a number from 1 to 19, or 'L' to see the list."
+    fi
+done
 
 echo "$TZ_VAL" > /etc/TZ
 export TZ="$TZ_VAL"
-echo "-> Timezone configured ($TZ_VAL)."
+echo "-> Timezone set to $TZ_NAME ($TZ_VAL)."
 echo ""
 
 # 4. Starter packages

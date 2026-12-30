@@ -1,8 +1,8 @@
 #!/bin/sh
 
-DB_DIR="/var/lib/starky-pkg/installed"
-CACHE_DIR="/var/cache/starky-pkg"
-INDEX_DIR="/var/lib/starky-pkg/index"
+DB_DIR="/var/lib/stkpkg/installed"
+CACHE_DIR="/var/cache/stkpkg"
+INDEX_DIR="/var/lib/stkpkg/index"
 
 MIRROR_HOST=$(echo aHR0cHM6Ly9kbC1jZG4uYWxwaW5lbGludXgub3Jn | base64 -d)
 BASE_PATH="/alpine/latest-stable"
@@ -17,8 +17,8 @@ fetch_file() {
 
 usage() {
     cat << USAGE_EOF
-starky-pkg 2.3 - Package Manager for StarkyLinux
-Usage: starky-pkg <command> [packages...]
+stkpkg 2.3 - Package Manager for StarkyLinux
+Usage: stkpkg <command> [packages...]
 
 Commands:
   update                  Update package lists (main & community)

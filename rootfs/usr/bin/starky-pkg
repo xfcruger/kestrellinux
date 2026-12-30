@@ -11,20 +11,25 @@ ARCH="x86_64"
 
 mkdir -p "$DB_DIR" "$CACHE_DIR" "$INDEX_DIR" /tmp
 
+fetch_file() {
+    wget -q -O "$1" "$2" 2>&1 | grep -v "TLS certificate validation" || true
+    [ -s "$1" ]
+}
+
 usage() {
-    cat << EOF
-starky-pkg 1.3 - Direct Alpine-compatible Package Manager for StarkyLinux
-Usage: starky-pkg <command> [package]
+    cat << USAGE_EOF
+starky-pkg 2.2 - Package Manager for StarkyLinux
+Usage: starky-pkg <command> [packages...]
 
 Commands:
-  update            Update package lists (main & community)
-  search [query]    Search available packages
-  install <pkg>     Install a package and all its dependencies
-  remove <pkg>      Remove an installed package
-  list              List installed packages
-  info <pkg>        Show installed package details
-  clean             Clear package cache
-EOF
+  update                  Update package lists (main & community)
+  search [query]          Search available packages
+  install <pkg1> [pkg2]   Install one or more packages with dependencies
+  remove <pkg>            Remove an installed package
+  list                    List installed packages
+  info <pkg>              Show installed package details
+  clean                   Clear package cache
+USAGE_EOF
     exit 1
 }
 
@@ -32,11 +37,12 @@ update_repo() {
     echo "-> Updating Alpine package indexes (main & community)..."
     for REPO in main community; do
         URL="${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/APKINDEX.tar.gz"
-        if wget -q -O "${INDEX_DIR}/${REPO}.tar.gz" "$URL"; then
+        if fetch_file "${INDEX_DIR}/${REPO}.tar.gz" "$URL"; then
             mkdir -p "${INDEX_DIR}/${REPO}"
             tar -xzf "${INDEX_DIR}/${REPO}.tar.gz" -C "${INDEX_DIR}/${REPO}"
             rm -f "${INDEX_DIR}/${REPO}.tar.gz"
         else
+            rm -f "${INDEX_DIR}/${REPO}.tar.gz"
             echo "Error: Failed to fetch ${REPO} index. Check internet connection."
             exit 1
         fi
@@ -54,10 +60,9 @@ ensure_index() {
     fi
 }
 
-install_pkg() {
+install_one() {
     TARGET="$1"
     IS_DEP="$2"
-    [ -z "$TARGET" ] && usage
 
     ensure_index
 
@@ -128,17 +133,16 @@ install_pkg() {
     for dep_pkg in $(echo "$RESOLVED_DEPS" | tr ' ' '\n' | sort -u); do
         [ -z "$dep_pkg" ] && continue
         [ "$dep_pkg" = "$TARGET" ] && continue
-        install_pkg "$dep_pkg" "1"
+        install_one "$dep_pkg" "1"
     done
 
-    # Повторная проверка: вдруг зависимость уже поставилась на предыдущем шаге
     [ -f "$DB_DIR/${TARGET}.info" ] && return 0
 
     APK_FILE="${TARGET}-${APK_VER}.apk"
     DL_URL="${MIRROR_HOST}${BASE_PATH}/${FOUND_REPO}/${ARCH}/${APK_FILE}"
 
     echo "-> Installing $TARGET ($APK_VER) from $FOUND_REPO..."
-    if ! wget -q -O "${CACHE_DIR}/${APK_FILE}" "$DL_URL"; then
+    if ! fetch_file "${CACHE_DIR}/${APK_FILE}" "$DL_URL"; then
         rm -f "${CACHE_DIR}/${APK_FILE}"
         echo "Error: Failed to download $APK_FILE."
         exit 1
@@ -150,18 +154,25 @@ install_pkg() {
 
     cd "$TMP_DIR"
     find . \( -type f -o -type l \) | sed 's|^\.||' > "$DB_DIR/${TARGET}.files"
-    cat << EOF > "$DB_DIR/${TARGET}.info"
+    cat << INFO_EOF > "$DB_DIR/${TARGET}.info"
 NAME="$TARGET"
 VERSION="$APK_VER"
 REPO="$FOUND_REPO"
 DESC="$APK_DESC"
-EOF
+INFO_EOF
 
     cp -a ./* / 2>/dev/null || true
     cd /
     rm -rf "$TMP_DIR" "${CACHE_DIR}/${APK_FILE}"
 
     echo "-> $TARGET ($APK_VER) installed!"
+}
+
+install_many() {
+    [ $# -eq 0 ] && usage
+    for pkg in "$@"; do
+        install_one "$pkg"
+    done
 }
 
 search_pkgs() {
@@ -211,13 +222,16 @@ info_pkg() {
     cat "$DB_DIR/${NAME}.info"
 }
 
-case "$1" in
+CMD="$1"
+shift || true
+
+case "$CMD" in
     update)      update_repo ;;
-    search)      search_pkgs "$2" ;;
-    install|add) install_pkg "$2" ;;
-    remove|del)  remove_pkg "$2" ;;
+    search)      search_pkgs "$1" ;;
+    install|add) install_many "$@" ;;
+    remove|del)  remove_pkg "$1" ;;
     list)        list_pkgs ;;
-    info)        info_pkg "$2" ;;
+    info)        info_pkg "$1" ;;
     clean)       rm -rf "$CACHE_DIR"/* && echo "Cache cleared." ;;
     *)           usage ;;
 esac

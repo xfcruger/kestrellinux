@@ -20,7 +20,7 @@ BUSYBOX_SRC := $(BUILD_DIR)/busybox-$(BUSYBOX_VER)
 
 BZIMAGE     := $(BUILD_DIR)/bzImage
 INITRD      := $(BUILD_DIR)/initramfs.cpio.gz
-ISO         := $(CURDIR)/weirdobox.iso
+ISO         := $(CURDIR)/strangebox.iso
 
 ROOTFS_FILES := $(shell find rootfs -type f 2>/dev/null)
 

@@ -42,7 +42,6 @@ update_repo() {
         fi
     done
 
-    # Объединяем индексы для быстрого поиска
     awk '/^P:/{p=substr($0,3)} /^V:/{v=substr($0,3)} /^T:/{t=substr($0,3); print p " (" v ") - " t}' \
         "${INDEX_DIR}/main/APKINDEX" "${INDEX_DIR}/community/APKINDEX" | sort -u > "${INDEX_DIR}/ALL.list"
 
@@ -62,13 +61,11 @@ install_pkg() {
 
     ensure_index
 
-    # Пропускаем musl (уже вшит в образ) и уже установленные пакеты
     if [ -f "$DB_DIR/${TARGET}.info" ] || [ "$TARGET" = "musl" ]; then
         [ -z "$IS_DEP" ] && echo "Package '$TARGET' is already installed."
         return 0
     fi
 
-    # Ищем пакет в main, затем в community
     FOUND_REPO=""
     APK_VER=""
     for REPO in main community; do
@@ -103,7 +100,6 @@ install_pkg() {
         /^$/ { f=0 }
     ' "$IDX_FILE")
 
-    # Разрешаем зависимости (включая shared-библиотеки so:*)
     RESOLVED_DEPS=""
     for dep in $RAW_DEPS; do
         clean_dep=$(echo "$dep" | sed 's/[<>=].*//')
@@ -128,7 +124,6 @@ install_pkg() {
         fi
     done
 
-    # Рекурсивно устанавливаем зависимости
     for dep_pkg in $(echo "$RESOLVED_DEPS" | tr ' ' '\n' | sort -u); do
         [ "$dep_pkg" = "$TARGET" ] && continue
         install_pkg "$dep_pkg" "1"

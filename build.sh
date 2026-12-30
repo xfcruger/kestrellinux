@@ -1,79 +1,41 @@
-#!/bin/bash
-set -e
+#!/bin/sh
+# StrangeBox udhcpc hook (BusyBox ash, POSIX sh)
 
-KERNEL_VER="6.12.6"
-BUSYBOX_VER="1.36.1"
-REPO_DIR="$(pwd)"
-WORK_DIR="$REPO_DIR/build"
-ISO_DIR="$WORK_DIR/iso"
+interface="${interface:?udhcpc: interface not set}"
+RESOLV_CONF=/etc/resolv.conf
 
-K_HOST="cdn.kernel.org"
-K_PATH="pub/linux/kernel/v6.x/linux-${KERNEL_VER}.tar.xz"
-B_HOST="busybox.net"
-B_PATH="downloads/busybox-${BUSYBOX_VER}.tar.bz2"
+case "$1" in
+    deconfig)
+        ip addr flush dev "$interface" 2>/dev/null || true
+        ip route flush dev "$interface" 2>/dev/null || \
+            ip route del default dev "$interface" 2>/dev/null || true
+        : > "$RESOLV_CONF" 2>/dev/null || true
+        ;;
 
-KERNEL_TAR="$WORK_DIR/linux-${KERNEL_VER}.tar.xz"
-BUSYBOX_TAR="$WORK_DIR/busybox-${BUSYBOX_VER}.tar.bz2"
+    bound|renew)
+        # BusyBox udhcpc exports the netmask as $subnet, not $mask.
+        MASK="${mask:-${subnet:-24}}"
 
-mkdir -p "$WORK_DIR"
+        ip addr replace "$ip/$MASK" dev "$interface" 2>/dev/null || \
+            ip addr add  "$ip/$MASK" dev "$interface" 2>/dev/null || true
 
-[ -f "$KERNEL_TAR" ]  || wget -P "$WORK_DIR" "https://${K_HOST}/${K_PATH}"
-[ -f "$BUSYBOX_TAR" ] || wget -P "$WORK_DIR" "https://${B_HOST}/${B_PATH}"
+        ROUTER="${router%% *}"
+        if [ -n "$ROUTER" ]; then
+            ip route replace default via "$ROUTER" dev "$interface" 2>/dev/null || \
+                ip route add  default via "$ROUTER" dev "$interface" 2>/dev/null || true
+        fi
 
-K_MARKER="$WORK_DIR/.kernel-${KERNEL_VER}"
-if [ ! -f "$K_MARKER" ] || [ ! -f "$WORK_DIR/bzImage" ]; then
-    [ -d "$WORK_DIR/linux-${KERNEL_VER}" ] || tar -xf "$KERNEL_TAR" -C "$WORK_DIR"
-    cd "$WORK_DIR/linux-${KERNEL_VER}"
-    make defconfig
-    scripts/config --disable CONFIG_WERROR
-    make -j"$(nproc)" CC="gcc -std=gnu11" bzImage
-    cp arch/x86/boot/bzImage "$WORK_DIR/bzImage"
-    touch "$K_MARKER"
-    cd "$WORK_DIR"
-fi
+        {
+            [ -n "$domain" ] && printf 'search %s\n' "$domain"
+            if [ -n "$dns" ]; then
+                for d in $dns; do
+                    printf 'nameserver %s\n' "$d"
+                done
+            else
+                printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n'
+            fi
+        } > "$RESOLV_CONF"
+        ;;
+esac
 
-# --- BusyBox ---
-BB_MARKER="$WORK_DIR/initramfs/.busybox-${BUSYBOX_VER}"
-if [ ! -f "$BB_MARKER" ]; then
-    [ -d "$WORK_DIR/busybox-${BUSYBOX_VER}" ] || tar -xf "$BUSYBOX_TAR" -C "$WORK_DIR"
-    rm -rf "$WORK_DIR/initramfs"
-    mkdir -p "$WORK_DIR/initramfs"
-    cd "$WORK_DIR/busybox-${BUSYBOX_VER}"
-    make defconfig
-    sed -i 's/# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
-    sed -i 's/CONFIG_TC=y/# CONFIG_TC is not set/' .config
-    sed -i 's/CONFIG_FEATURE_EDITING_ASK_TERMINAL=y/# CONFIG_FEATURE_EDITING_ASK_TERMINAL is not set/' .config
-    make -j"$(nproc)" CC="gcc -std=gnu11"
-    make CONFIG_PREFIX="$WORK_DIR/initramfs" install
-    touch "$BB_MARKER"
-    cd "$WORK_DIR"
-fi
-
-cd "$WORK_DIR/initramfs"
-mkdir -p proc sys dev etc root run tmp var/log
-cp -a "$REPO_DIR/rootfs/." ./
-chmod +x ./init 2>/dev/null || true
-[ -d ./bin ] && chmod +x ./bin/* 2>/dev/null || true
-[ -e ./etc/udhcpc.script ] && chmod +x ./etc/udhcpc.script || true
-rm -f linuxrc
-find . -print0 | cpio --null -o --format=newc | gzip -9 > "$WORK_DIR/initramfs.cpio.gz"
-cd "$WORK_DIR"
-
-rm -rf "$ISO_DIR"
-mkdir -p "$ISO_DIR/boot/grub"
-cp "$WORK_DIR/bzImage" "$ISO_DIR/boot/bzImage"
-cp "$WORK_DIR/initramfs.cpio.gz" "$ISO_DIR/boot/initramfs.cpio.gz"
-
-cat << 'GRUB' > "$ISO_DIR/boot/grub/grub.cfg"
-set timeout=3
-set default=0
-
-menuentry "StrangeBox v0.2" {
-    linux /boot/bzImage quiet loglevel=0
-    initrd /boot/initramfs.cpio.gz
-}
-GRUB
-
-ISO_NAME="strangebox-$(date +%d.%m.%Y.%H.%M.%S).iso"
-grub-mkrescue -o "$REPO_DIR/$ISO_NAME" "$ISO_DIR"
-echo "=== Built: $REPO_DIR/$ISO_NAME ==="
+exit 0

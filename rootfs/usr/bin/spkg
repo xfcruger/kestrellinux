@@ -21,18 +21,20 @@ fetch_file() {
 
 usage() {
     cat << USAGE_EOF
-spkg 2.5 - Package Manager for StarkyLinux
+spkg 3.0 - Package Manager for StarkyLinux
 Usage: spkg <command> [packages...]
 
 Commands:
-  update                  Update package lists
-  search [query]          Search available packages
-  install <pkg1> [pkg2]   Install one or more packages with dependencies
-  upgrade                 Upgrade all installed packages
-  remove <pkg>            Remove an installed package
-  list                    List installed packages
-  info <pkg>              Show installed package details
-  clean                   Clear package cache
+  update                    Update package lists
+  search [query]            Search available packages
+  info-remote <pkg>         Show remote package details before installing
+  install <pkg1> [pkg2]     Install one or more packages with dependencies
+  upgrade                   Upgrade all installed packages
+  remove <pkg>              Remove an installed package
+  autoremove                Remove unused orphaned dependencies
+  list                      List installed packages
+  info <pkg>                Show installed package details
+  clean                     Clear package cache
 USAGE_EOF
     exit 1
 }
@@ -69,76 +71,22 @@ ensure_index() {
     done
 }
 
-install_one() {
-    local TARGET="$1"
-    local IS_DEP="$2"
-    local FORCE="$3"
-    local FOUND_REPO=""
-    local APK_VER=""
-    local IDX_FILE=""
-    local APK_DESC=""
-    local RAW_DEPS=""
-    local RESOLVED_DEPS=""
-    local dep=""
-    local clean_dep=""
-    local provider=""
-    local dep_pkg=""
-    local APK_FILE=""
-    local DL_URL=""
-    local TMP_DIR=""
+resolve_deps_list() {
+    local RAW_DEPS="$1"
     local ALL_INDEXES=""
-
-    ensure_index
-
-    if [ -z "$FORCE" ]; then
-        if [ -f "$DB_DIR/${TARGET}.info" ] || [ "$TARGET" = "musl" ]; then
-            [ -z "$IS_DEP" ] && echo "Package '$TARGET' is already installed."
-            return 0
-        fi
-    fi
-
     for REPO in $REPOS; do
         ALL_INDEXES="$ALL_INDEXES ${INDEX_DIR}/${REPO}/APKINDEX"
-        if [ -z "$FOUND_REPO" ]; then
-            local VER=$(awk -v pkg="$TARGET" '
-                $0 == "P:"pkg { f=1; next }
-                f && /^V:/ { print substr($0, 3); exit }
-                /^$/ { f=0 }
-            ' "${INDEX_DIR}/${REPO}/APKINDEX")
-            if [ -n "$VER" ]; then
-                FOUND_REPO="$REPO"
-                APK_VER="$VER"
-            fi
-        fi
     done
 
-    if [ -z "$FOUND_REPO" ]; then
-        echo "Error: Package '$TARGET' not found in repositories."
-        return 1
-    fi
-
-    IDX_FILE="${INDEX_DIR}/${FOUND_REPO}/APKINDEX"
-
-    APK_DESC=$(awk -v pkg="$TARGET" '
-        $0 == "P:"pkg { f=1; next }
-        f && /^T:/ { print substr($0, 3); exit }
-        /^$/ { f=0 }
-    ' "$IDX_FILE")
-
-    RAW_DEPS=$(awk -v pkg="$TARGET" '
-        $0 == "P:"pkg { f=1; next }
-        f && /^D:/ { print substr($0, 3); exit }
-        /^$/ { f=0 }
-    ' "$IDX_FILE")
-
+    local RESOLVED=""
     for dep in $RAW_DEPS; do
-        clean_dep=$(echo "$dep" | sed 's/[<>=~].*//')
+        local clean_dep=$(echo "$dep" | sed 's/[<>=~].*//')
         case "$clean_dep" in
             ""|musl|so:libc.musl-x86_64.so.1|/bin/sh|/usr/bin/env|!* ) continue ;;
         esac
 
         if echo "$clean_dep" | grep -qE '^(so:|cmd:|pc:)'; then
-            provider=$(awk -v target="$clean_dep" '
+            local provider=$(awk -v target="$clean_dep" '
                 /^$/ { cur = "" }
                 /^P:/ { cur = substr($0, 3) }
                 /^p:/ && cur != "" {
@@ -149,15 +97,111 @@ install_one() {
                     }
                 }
             ' $ALL_INDEXES)
-            [ -n "$provider" ] && RESOLVED_DEPS="$RESOLVED_DEPS $provider"
+            [ -n "$provider" ] && RESOLVED="$RESOLVED $provider"
         else
-            RESOLVED_DEPS="$RESOLVED_DEPS $clean_dep"
+            RESOLVED="$RESOLVED $clean_dep"
+        fi
+    done
+    echo "$RESOLVED" | tr ' ' '\n' | sort -u | tr '\n' ' '
+}
+
+info_remote() {
+    local TARGET="$1"
+    [ -z "$TARGET" ] && usage
+    ensure_index
+
+    local FOUND_REPO=""
+    for REPO in $REPOS; do
+        if grep -q "^P:${TARGET}$" "${INDEX_DIR}/${REPO}/APKINDEX"; then
+            FOUND_REPO="$REPO"
+            break
         fi
     done
 
-    for dep_pkg in $(echo "$RESOLVED_DEPS" | tr ' ' '\n' | sort -u); do
-        [ -z "$dep_pkg" ] && continue
-        [ "$dep_pkg" = "$TARGET" ] && continue
+    if [ -z "$FOUND_REPO" ]; then
+        echo "Error: Package '$TARGET' not found in remote repositories."
+        exit 1
+    fi
+
+    local IDX_FILE="${INDEX_DIR}/${FOUND_REPO}/APKINDEX"
+    local VER=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^V:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
+    local DESC=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^T:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
+    local URL_PKG=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^U:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
+    local SIZE=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^S:/{printf "%.1f KB", substr($0,3)/1024;exit} /^$/{f=0}' "$IDX_FILE")
+    local RAW_DEPS=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^D:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
+    local DEPS=$(resolve_deps_list "$RAW_DEPS")
+
+    cat << INFO_REMOTE_EOF
+Package:      $TARGET
+Version:      $VER
+Repository:   $FOUND_REPO
+Archive Size: $SIZE
+Upstream URL: $URL_PKG
+Description:  $DESC
+Dependencies: ${DEPS:-none}
+INFO_REMOTE_EOF
+}
+install_one() {
+    local TARGET="$1"
+    local IS_DEP="$2"
+    local FORCE="$3"
+    local FOUND_REPO=""
+    local APK_VER=""
+
+    ensure_index
+
+    if [ -z "$FORCE" ]; then
+        if [ -f "$DB_DIR/${TARGET}.info" ] || [ "$TARGET" = "musl" ]; then
+            if [ -z "$IS_DEP" ] && [ -f "$DB_DIR/${TARGET}.info" ]; then
+                sed -i 's/^MANUAL="0"/MANUAL="1"/' "$DB_DIR/${TARGET}.info"
+                echo "Package '$TARGET' is already installed."
+            fi
+            return 0
+        fi
+    fi
+
+    for REPO in $REPOS; do
+        local VER=$(awk -v pkg="$TARGET" '
+            $0 == "P:"pkg { f=1; next }
+            f && /^V:/ { print substr($0, 3); exit }
+            /^$/ { f=0 }
+        ' "${INDEX_DIR}/${REPO}/APKINDEX")
+        if [ -n "$VER" ]; then
+            FOUND_REPO="$REPO"
+            APK_VER="$VER"
+            break
+        fi
+    done
+
+    if [ -z "$FOUND_REPO" ]; then
+        echo "Error: Package '$TARGET' not found in repositories."
+        return 1
+    fi
+
+    local IDX_FILE="${INDEX_DIR}/${FOUND_REPO}/APKINDEX"
+    local APK_DESC=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^T:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
+    local RAW_DEPS=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^D:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
+    local RESOLVED_DEPS=$(resolve_deps_list "$RAW_DEPS")
+
+    local MISSING_DEPS=""
+    for d in $RESOLVED_DEPS; do
+        [ -z "$d" ] || [ "$d" = "$TARGET" ] || [ "$d" = "musl" ] && continue
+        [ ! -f "$DB_DIR/${d}.info" ] && MISSING_DEPS="$MISSING_DEPS $d"
+    done
+
+    local TOTAL_STEPS=$(echo "$MISSING_DEPS" | wc -w)
+    if [ "$TOTAL_STEPS" -gt 0 ] && [ -z "$IS_DEP" ]; then
+        echo "-> Resolving $TOTAL_STEPS dependencies for $TARGET..."
+    fi
+
+    local STEP=0
+    for dep_pkg in $MISSING_DEPS; do
+        STEP=$((STEP + 1))
+        if [ -z "$IS_DEP" ]; then
+            printf "[%d/%d] " "$STEP" "$TOTAL_STEPS"
+        else
+            printf "  -> [dep] "
+        fi
         install_one "$dep_pkg" "1"
     done
 
@@ -165,19 +209,22 @@ install_one() {
         return 0
     fi
 
-    APK_FILE="${TARGET}-${APK_VER}.apk"
-    DL_URL="${MIRROR_HOST}${BASE_PATH}/${FOUND_REPO}/${ARCH}/${APK_FILE}"
+    local APK_FILE="${TARGET}-${APK_VER}.apk"
+    local DL_URL="${MIRROR_HOST}${BASE_PATH}/${FOUND_REPO}/${ARCH}/${APK_FILE}"
 
-    echo "-> Installing $TARGET ($APK_VER) from $FOUND_REPO..."
+    echo "Installing $TARGET ($APK_VER) from $FOUND_REPO..."
     if ! fetch_file "${CACHE_DIR}/${APK_FILE}" "$DL_URL"; then
         rm -f "${CACHE_DIR}/${APK_FILE}"
         echo "Error: Failed to download $APK_FILE."
         return 1
     fi
 
-    TMP_DIR=$(mktemp -d)
+    local TMP_DIR=$(mktemp -d)
     tar -xzf "${CACHE_DIR}/${APK_FILE}" -C "$TMP_DIR" 2>/dev/null || true
     rm -f "$TMP_DIR"/.PKGINFO "$TMP_DIR"/.SIGN* "$TMP_DIR"/.pre-install "$TMP_DIR"/.post-install
+
+    local MANUAL_FLAG="1"
+    [ "$IS_DEP" = "1" ] && MANUAL_FLAG="0"
 
     cd "$TMP_DIR"
     find . \( -type f -o -type l \) | sed 's|^\.||' > "$DB_DIR/${TARGET}.files"
@@ -185,14 +232,14 @@ install_one() {
 NAME="$TARGET"
 VERSION="$APK_VER"
 REPO="$FOUND_REPO"
+MANUAL="$MANUAL_FLAG"
+DEPS="$RESOLVED_DEPS"
 DESC="$APK_DESC"
 INFO_EOF
 
     cp -a ./* / 2>/dev/null || true
     cd /
     rm -rf "$TMP_DIR" "${CACHE_DIR}/${APK_FILE}"
-
-    echo "-> $TARGET ($APK_VER) installed!"
 }
 
 install_many() {
@@ -200,25 +247,61 @@ install_many() {
     for pkg in "$@"; do
         install_one "$pkg"
     done
+    echo "-> Done!"
+}
+autoremove_pkgs() {
+    echo "-> Checking for orphaned dependencies..."
+    local REMOVED_ANY=0
+    local PASS=1
+
+    while [ "$PASS" -eq 1 ]; do
+        PASS=0
+        local NEEDED=""
+        for info in "$DB_DIR"/*.info; do
+            [ -e "$info" ] || break
+            DEPS=""
+            . "$info"
+            NEEDED="$NEEDED $DEPS"
+        done
+
+        for info in "$DB_DIR"/*.info; do
+            [ -e "$info" ] || break
+            NAME=""
+            MANUAL=""
+            . "$info"
+            if [ "$MANUAL" = "0" ]; then
+                if ! echo " $NEEDED " | grep -q " $NAME "; then
+                    remove_pkg "$NAME"
+                    REMOVED_ANY=1
+                    PASS=1
+                fi
+            fi
+        done
+    done
+
+    [ "$REMOVED_ANY" -eq 0 ] && echo "No orphaned dependencies found."
 }
 
 upgrade_pkgs() {
     update_repo
-    UPDATED=0
+    local UPDATED=0
     for info in "$DB_DIR"/*.info; do
         [ -e "$info" ] || { echo "No packages installed."; return; }
         NAME=""
         VERSION=""
         REPO=""
+        MANUAL=""
         . "$info"
-        NEW_VER=$(awk -v pkg="$NAME" '
+        local NEW_VER=$(awk -v pkg="$NAME" '
             $0 == "P:"pkg { f=1; next }
             f && /^V:/ { print substr($0, 3); exit }
             /^$/ { f=0 }
         ' "${INDEX_DIR}/${REPO}/APKINDEX")
         if [ -n "$NEW_VER" ] && [ "$NEW_VER" != "$VERSION" ]; then
             echo "-> Upgrading $NAME: $VERSION -> $NEW_VER"
-            install_one "$NAME" "1" "1"
+            local DEP_FLAG="0"
+            [ "$MANUAL" = "0" ] && DEP_FLAG="1"
+            install_one "$NAME" "$DEP_FLAG" "1"
             UPDATED=$((UPDATED + 1))
         fi
     done
@@ -226,7 +309,7 @@ upgrade_pkgs() {
 }
 
 search_pkgs() {
-    QUERY="$1"
+    local QUERY="$1"
     ensure_index
     if [ -z "$QUERY" ]; then
         cat "${INDEX_DIR}/ALL.list"
@@ -236,7 +319,7 @@ search_pkgs() {
 }
 
 remove_pkg() {
-    NAME="$1"
+    local NAME="$1"
     [ -z "$NAME" ] && usage
     if [ ! -f "$DB_DIR/${NAME}.files" ]; then
         echo "Error: Package '$NAME' is not installed."
@@ -257,13 +340,16 @@ list_pkgs() {
     echo "Installed packages:"
     for info in "$DB_DIR"/*.info; do
         [ -e "$info" ] || { echo "  (none)"; return; }
+        MANUAL="1"
         . "$info"
-        echo "  - $NAME ($VERSION) [$REPO]: $DESC"
+        local TAG="manual"
+        [ "$MANUAL" = "0" ] && TAG="dep"
+        echo "  - $NAME ($VERSION) [$REPO, $TAG]: $DESC"
     done
 }
 
 info_pkg() {
-    NAME="$1"
+    local NAME="$1"
     [ -z "$NAME" ] && usage
     if [ ! -f "$DB_DIR/${NAME}.info" ]; then
         echo "Error: Package '$NAME' is not installed."
@@ -276,13 +362,15 @@ CMD="$1"
 shift || true
 
 case "$CMD" in
-    update)      update_repo ;;
-    search)      search_pkgs "$1" ;;
-    install|add) install_many "$@" ;;
-    upgrade)     upgrade_pkgs ;;
-    remove|del)  remove_pkg "$1" ;;
-    list)        list_pkgs ;;
-    info)        info_pkg "$1" ;;
-    clean)       rm -rf "$CACHE_DIR"/* && echo "Cache cleared." ;;
-    *)           usage ;;
+    update)           update_repo ;;
+    search)           search_pkgs "$1" ;;
+    info-remote|show) info_remote "$1" ;;
+    install|add)      install_many "$@" ;;
+    upgrade)          upgrade_pkgs ;;
+    remove|del)       remove_pkg "$1" ;;
+    autoremove)       autoremove_pkgs ;;
+    list)             list_pkgs ;;
+    info)             info_pkg "$1" ;;
+    clean)            rm -rf "$CACHE_DIR"/* && echo "Cache cleared." ;;
+    *)                usage ;;
 esac

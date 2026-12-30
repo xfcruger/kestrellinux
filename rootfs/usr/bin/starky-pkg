@@ -1,5 +1,4 @@
 #!/bin/sh
-set -e
 
 DB_DIR="/var/lib/starky-pkg/installed"
 CACHE_DIR="/var/cache/starky-pkg"
@@ -18,7 +17,7 @@ fetch_file() {
 
 usage() {
     cat << USAGE_EOF
-starky-pkg 2.2 - Package Manager for StarkyLinux
+starky-pkg 2.3 - Package Manager for StarkyLinux
 Usage: starky-pkg <command> [packages...]
 
 Commands:
@@ -61,8 +60,21 @@ ensure_index() {
 }
 
 install_one() {
-    TARGET="$1"
-    IS_DEP="$2"
+    local TARGET="$1"
+    local IS_DEP="$2"
+    local FOUND_REPO=""
+    local APK_VER=""
+    local IDX_FILE=""
+    local APK_DESC=""
+    local RAW_DEPS=""
+    local RESOLVED_DEPS=""
+    local dep=""
+    local clean_dep=""
+    local provider=""
+    local dep_pkg=""
+    local APK_FILE=""
+    local DL_URL=""
+    local TMP_DIR=""
 
     ensure_index
 
@@ -71,10 +83,8 @@ install_one() {
         return 0
     fi
 
-    FOUND_REPO=""
-    APK_VER=""
     for REPO in main community; do
-        VER=$(awk -v pkg="$TARGET" '
+        local VER=$(awk -v pkg="$TARGET" '
             $0 == "P:"pkg { f=1; next }
             f && /^V:/ { print substr($0, 3); exit }
             /^$/ { f=0 }
@@ -88,7 +98,7 @@ install_one() {
 
     if [ -z "$FOUND_REPO" ]; then
         echo "Error: Package '$TARGET' not found in repositories."
-        exit 1
+        return 1
     fi
 
     IDX_FILE="${INDEX_DIR}/${FOUND_REPO}/APKINDEX"
@@ -105,7 +115,6 @@ install_one() {
         /^$/ { f=0 }
     ' "$IDX_FILE")
 
-    RESOLVED_DEPS=""
     for dep in $RAW_DEPS; do
         clean_dep=$(echo "$dep" | sed 's/[<>=~].*//')
         case "$clean_dep" in
@@ -145,7 +154,7 @@ install_one() {
     if ! fetch_file "${CACHE_DIR}/${APK_FILE}" "$DL_URL"; then
         rm -f "${CACHE_DIR}/${APK_FILE}"
         echo "Error: Failed to download $APK_FILE."
-        exit 1
+        return 1
     fi
 
     TMP_DIR=$(mktemp -d)

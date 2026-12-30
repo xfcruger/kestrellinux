@@ -20,7 +20,8 @@ Run the build script:
 ```bash
 git clone https://github.com/xfcruger/starkylinux.git
 cd starkylinux
-chmod +x build.sh & ./build.sh
+chmod +x build.sh 
+./build.sh
 ```
 This will generate a bootable ISO image named `starkylinux_1.0-x64.iso`.
 

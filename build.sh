@@ -2,7 +2,7 @@
 set -e
 
 DISTRO_NAME="starkylinux"
-VERSION="1.5"
+VERSION="1.6"
 ARCH="x64"
 ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
 
@@ -66,6 +66,7 @@ else
     scripts/config --enable VIRTIO_NET
     scripts/config --disable DEBUG_INFO
     make olddefconfig
+
     make -j$(nproc) CC="gcc -std=gnu11" bzImage
     cp arch/x86/boot/bzImage "${CACHE_DIR}/vmlinuz-${KERNEL_VER}"
     cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
@@ -123,7 +124,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
 
-menuentry "StarkyLinux 1.5 (x86_64)" {
+menuentry "StarkyLinux 1.6 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

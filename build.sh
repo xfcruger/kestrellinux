@@ -46,11 +46,17 @@ else
     make x86_64_defconfig
     scripts/config --enable BLK_DEV_INITRD
     scripts/config --enable BLK_DEV_NVME
-    scripts/config --enable SATA_AHCI
+    scripts/config --enable SCSI
     scripts/config --enable BLK_DEV_SD
+    scripts/config --enable ATA
+    scripts/config --enable SATA_AHCI
+    scripts/config --enable VMWARE_PVSCSI
     scripts/config --enable USB_STORAGE
     scripts/config --enable EXT4_FS
     scripts/config --enable VFAT_FS
+    scripts/config --enable EXFAT_FS
+    scripts/config --enable NTFS3_FS
+    scripts/config --enable ISO9660_FS
     scripts/config --enable ACPI
     scripts/config --enable DRM
     scripts/config --enable DRM_FBDEV_EMULATION
@@ -61,8 +67,18 @@ else
     scripts/config --enable R8169
     scripts/config --enable CFG80211
     scripts/config --enable MAC80211
+    scripts/config --enable PCI
+    scripts/config --enable IWLWIFI
+    scripts/config --enable IWLMVM
+    scripts/config --enable ATH9K
+    scripts/config --enable RTW88
     scripts/config --enable HID_GENERIC
     scripts/config --enable USB_HID
+    scripts/config --enable I2C_HID
+    scripts/config --enable MOUSE_PS2
+    scripts/config --enable SOUND
+    scripts/config --enable SND
+    scripts/config --enable SND_HDA_INTEL
     scripts/config --enable VIRTIO_PCI
     scripts/config --enable VIRTIO_BLK
     scripts/config --enable VIRTIO_NET

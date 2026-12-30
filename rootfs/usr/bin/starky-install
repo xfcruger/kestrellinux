@@ -93,6 +93,7 @@ for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdd1 /dev/sdb /dev/sdc; 
         fi
     fi
 done
+rmdir /mnt/bootmedia 2>/dev/null || true
 
 if [ ! -f /mnt/target/boot/vmlinuz ]; then
     echo "Error: Could not locate vmlinuz on USB/CD boot media."
@@ -105,9 +106,9 @@ mount --bind /proc /mnt/target/proc
 mount --bind /sys /mnt/target/sys
 
 if [ "$BOOT_MODE" = "UEFI" ]; then
-    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=StarkyLinux --removable
+    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=StarkyLinux --removable || { echo "Error: GRUB UEFI install failed."; exit 1; }
 else
-    chroot /mnt/target grub-install --target=i386-pc "$DISK"
+    chroot /mnt/target grub-install --target=i386-pc "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
 fi
 
 cat << EOF > /mnt/target/boot/grub/grub.cfg
@@ -115,11 +116,12 @@ set timeout=3
 set default=0
 
 menuentry "StarkyLinux 1.6 (x86_64)" {
-    linux /boot/vmlinuz root=${ROOT_PART} rw quiet loglevel=3
+    linux /boot/vmlinuz root=${ROOT_PART} rw rootwait quiet loglevel=3
 }
 EOF
 
 [ "$BOOT_MODE" = "UEFI" ] && umount /mnt/target/boot/efi
 umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target
+rmdir /mnt/target 2>/dev/null || true
 
 echo "=== StarkyLinux 1.6 installed successfully! Unplug USB/CD and type 'reboot'. ==="

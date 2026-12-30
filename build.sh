@@ -17,36 +17,39 @@ B_PATH="/downloads/busybox-${BUSYBOX_VER}.tar.bz2"
 
 ROOT_DIR="$(pwd)"
 WORK_DIR="${ROOT_DIR}/build"
+SRC_DIR="${ROOT_DIR}/downloads"
 ISO_DIR="${WORK_DIR}/iso"
 INITRAMFS_DIR="${WORK_DIR}/initramfs"
 
 echo "=== [1/5] Подготовка директорий ==="
 rm -rf "${WORK_DIR}"
-mkdir -p "${ISO_DIR}/boot/grub" "${INITRAMFS_DIR}"/{bin,sbin,etc,proc,sys,dev,usr/bin,usr/sbin}
+mkdir -p "${SRC_DIR}" "${ISO_DIR}/boot/grub" "${INITRAMFS_DIR}"/{bin,sbin,etc,proc,sys,dev,usr/bin,usr/sbin}
 
 echo "=== [2/5] Скачивание и сборка ядра Linux ${KERNEL_VER} ==="
-mkdir -p "${WORK_DIR}/src"
-cd "${WORK_DIR}/src"
-
+cd "${SRC_DIR}"
 if [ ! -f "linux-${KERNEL_VER}.tar.xz" ]; then
     wget --show-progress "${K_HOST}${K_PATH}"
 fi
-tar -xf "linux-${KERNEL_VER}.tar.xz"
+
+cd "${WORK_DIR}"
+tar -xf "${SRC_DIR}/linux-${KERNEL_VER}.tar.xz"
 cd "linux-${KERNEL_VER}"
 
 make x86_64_defconfig
 scripts/config --enable BLK_DEV_INITRD
 scripts/config --disable DEBUG_INFO
 make olddefconfig
-make -j$(nproc) bzImage
+make -j$(nproc) KCFLAGS="-std=gnu11" bzImage
 cp arch/x86/boot/bzImage "${ISO_DIR}/boot/vmlinuz"
 
 echo "=== [3/5] Сборка статического BusyBox ${BUSYBOX_VER} ==="
-cd "${WORK_DIR}/src"
+cd "${SRC_DIR}"
 if [ ! -f "busybox-${BUSYBOX_VER}.tar.bz2" ]; then
     wget --show-progress "${B_HOST}${B_PATH}"
 fi
-tar -xf "busybox-${BUSYBOX_VER}.tar.bz2"
+
+cd "${WORK_DIR}"
+tar -xf "${SRC_DIR}/busybox-${BUSYBOX_VER}.tar.bz2"
 cd "busybox-${BUSYBOX_VER}"
 
 make defconfig

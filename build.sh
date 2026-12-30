@@ -50,6 +50,8 @@ else
     scripts/config --enable EXT4_FS
     scripts/config --enable VFAT_FS
     scripts/config --enable ACPI
+    scripts/config --enable SATA_AHCI
+    scripts/config --enable BLK_DEV_SD
     scripts/config --enable DRM
     scripts/config --enable DRM_FBDEV_EMULATION
     scripts/config --enable DRM_SIMPLEDRM

@@ -35,6 +35,7 @@ ensure_dev_node() {
 
 echo "-> Preparing disk and bootloader tools..."
 command -v mkfs.ext4 >/dev/null 2>&1 || starky-pkg install e2fsprogs
+command -v sfdisk >/dev/null 2>&1 || starky-pkg install sfdisk
 
 if [ -d /sys/firmware/efi ]; then
     BOOT_MODE="UEFI"
@@ -43,7 +44,7 @@ if [ -d /sys/firmware/efi ]; then
     command -v mkfs.vfat >/dev/null 2>&1 || starky-pkg install dosfstools
     starky-pkg install grub grub-efi efibootmgr
     echo "-> Detected UEFI mode. Partitioning $DISK (GPT)..."
-    printf "g\nn\n1\n\n+256M\nt\n1\nn\n2\n\n\nw\n" | fdisk "$DISK" >/dev/null 2>&1
+    printf "label: gpt\nsize=256M, type=U\ntype=L\n" | sfdisk --force "$DISK" >/dev/null 2>&1
     sleep 1
     ensure_dev_node "$EFI_PART"
     ensure_dev_node "$ROOT_PART"
@@ -54,7 +55,7 @@ else
     ROOT_PART="${PART_PREFIX}1"
     starky-pkg install grub grub-bios
     echo "-> Detected Legacy BIOS mode. Partitioning $DISK (MBR)..."
-    printf "o\nn\np\n1\n\n\na\nw\n" | fdisk "$DISK" >/dev/null 2>&1
+    printf "label: dos\ntype=83, bootable\n" | sfdisk --force "$DISK" >/dev/null 2>&1
     sleep 1
     ensure_dev_node "$ROOT_PART"
     mkfs.ext4 -F -q "$ROOT_PART"

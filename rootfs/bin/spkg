@@ -24,7 +24,7 @@ trap cleanup EXIT INT TERM
 [ -s /etc/resolv.conf ] || \
     printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
 
-# Flatten an APKINDEX file into pipe-delimited lines:
+# Flatten APKINDEX:
 #   name|version|provides|deps|description
 flatten_apkindex() {
     awk '
@@ -41,6 +41,7 @@ update_index() {
     printf '\033[1;36m::\033[0m Synchronizing package databases...\n'
     TMP="$CACHE/index.db.tmp"
     : > "$TMP"
+
     for SECTION in main community; do
         REPO="http://${HOST}/${BASE}/${SECTION}/${ARCH}"
         if ! wget -q -O "$CACHE/APKINDEX.tar.gz" "${REPO}/APKINDEX.tar.gz"; then
@@ -51,6 +52,7 @@ update_index() {
         flatten_apkindex "$CACHE/APKINDEX" >> "$TMP"
         rm -f "$CACHE/APKINDEX" "$CACHE/APKINDEX.tar.gz"
     done
+
     if [ ! -s "$TMP" ]; then
         printf '\033[1;31merror:\033[0m could not fetch any package index\n' >&2
         rm -f "$TMP"
@@ -59,7 +61,7 @@ update_index() {
     mv "$TMP" "$CACHE/index.db"
 }
 
-# Find package line. Prefers exact name match, else first provider of a virtual name.
+# Exact package name first, otherwise first virtual provider.
 lookup_pkg() {
     REQ="$1"
     awk -F'|' -v p="$REQ" '
@@ -75,7 +77,7 @@ lookup_pkg() {
     ' "$CACHE/index.db"
 }
 
-# Packages that must never be installed over / removed (base system).
+# Packages that must not be overwritten/removed casually.
 is_base_pkg() {
     case "$1" in
         busybox|busybox-binsh|alpine-baselayout|alpine-baselayout-data) return 0 ;;
@@ -107,8 +109,14 @@ install_pkg() {
         return 0
     fi
 
-    [ -f "$DB/$REAL_PKG.list" ] && return 0
-    [ -f "$CACHE/.lock_$REAL_PKG" ] && return 0
+    # Already installed or currently being installed -> stop immediately,
+    # BEFORE printing progress and BEFORE recursing into dependencies.
+    if [ -f "$DB/$REAL_PKG.list" ]; then
+        return 0
+    fi
+    if [ -f "$CACHE/.lock_$REAL_PKG" ]; then
+        return 0
+    fi
     : > "$CACHE/.lock_$REAL_PKG"
 
     for dep in $DEPS; do
@@ -125,6 +133,7 @@ install_pkg() {
     mkdir -p "$EXT"
 
     printf ' \033[1;32m->\033[0m %-24s \033[1;30m[%s]\033[0m ' "$REAL_PKG" "$VER"
+
     GOT=""
     for REPO in "$REPO_MAIN" "$REPO_COMM"; do
         if wget -q -O "$CACHE/$FILE" "${REPO}/${FILE}"; then
@@ -133,19 +142,28 @@ install_pkg() {
         fi
         rm -f "$CACHE/$FILE"
     done
+
     if [ -z "$GOT" ]; then
         printf '\033[1;31m[FAILED]\033[0m\n'
         rm -f "$CACHE/.lock_$REAL_PKG"
         exit 1
     fi
 
-    ( cd "$EXT" && tar -xzf "$CACHE/$FILE" ) 2>/dev/null || true
+    # Alpine .apk is concatenated gzip/tar streams (.SIGN + .PKGINFO + payload).
+    # -i (ignore zero blocks) is required to read all concatenated tar members.
+    if ! ( cd "$EXT" && tar -xizf "$CACHE/$FILE" ) 2>/dev/null; then
+        ( cd "$EXT" && gzip -dc "$CACHE/$FILE" | tar -i -xf - ) 2>/dev/null || true
+    fi
+
     rm -f "$EXT/.PKGINFO" "$EXT"/.SIGN*
+
     if [ -n "$(ls -A "$EXT" 2>/dev/null)" ]; then
         ( cd "$EXT" && tar -cf - . ) | ( cd / && tar -xmf - )
     fi
+
     ( cd "$EXT" && find . \( -type f -o -type l \) | sed 's|^\./||' | sort -r ) \
         > "$DB/$REAL_PKG.list"
+
     rm -rf "$EXT" "$CACHE/$FILE" "$CACHE/.lock_$REAL_PKG"
     printf '\033[1;32m[████████████] 100%%\033[0m\n'
 }
@@ -158,13 +176,16 @@ remove_pkg() {
             exit 1
             ;;
     esac
+
     if [ ! -f "$DB/$NAME.list" ]; then
         printf "\033[1;31merror:\033[0m package '%s' is not installed\n" "$NAME" >&2
         exit 1
     fi
+
     LIST_FILE="$DB/$NAME.list"
     TMP_LIST="$CACHE/rm_$NAME.list"
     mv "$LIST_FILE" "$TMP_LIST"
+
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         if [ -f "/$f" ] || [ -L "/$f" ]; then
@@ -173,6 +194,7 @@ remove_pkg() {
             fi
         fi
     done < "$TMP_LIST"
+
     rm -f "$TMP_LIST"
     printf '\033[1;32m::\033[0m Removed %s.\n' "$NAME"
 }
@@ -181,7 +203,9 @@ search_pkgs() {
     Q="$1"
     [ -s "$CACHE/index.db" ] || update_index
     awk -F'|' -v q="$Q" '
-        index($1, q) { printf "\033[1;32m%s\033[0m \033[1;36m%s\033[0m\n    %s\n", $1, $2, $5 }
+        index($1, q) {
+            printf "\033[1;32m%s\033[0m \033[1;36m%s\033[0m\n    %s\n", $1, $2, $5
+        }
     ' "$CACHE/index.db"
 }
 

@@ -59,7 +59,6 @@ install_pkg() {
     IS_DEP="$2"
     [ -z "$TARGET" ] && usage
 
-    # Пропускаем, если пакет уже установлен или вшит в базовую систему (musl)
     if [ -f "$DB_DIR/${TARGET}.info" ] || [ "$TARGET" = "musl" ]; then
         [ -z "$IS_DEP" ] && echo "Package '$TARGET' is already installed."
         return 0
@@ -92,7 +91,6 @@ install_pkg() {
     DEPS=""
     . "$TMP_DIR/PKGINFO"
 
-    # Сначала рекурсивно ставим все зависимости
     if [ -n "$DEPS" ]; then
         for DEP in $DEPS; do
             install_pkg "$DEP" "1"

@@ -2,7 +2,7 @@
 set -e
 
 DISTRO_NAME="starkylinux"
-VERSION="1.2"
+VERSION="1.3"
 ARCH="x64"
 ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
 

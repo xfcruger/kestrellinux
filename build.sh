@@ -45,6 +45,10 @@ else
 
     make x86_64_defconfig
     scripts/config --enable BLK_DEV_INITRD
+    scripts/config --enable BLK_DEV_NVME
+    scripts/config --enable USB_STORAGE
+    scripts/config --enable EXT4_FS
+    scripts/config --enable VFAT_FS
     scripts/config --disable DEBUG_INFO
     make olddefconfig
     make -j$(nproc) CC="gcc -std=gnu11" bzImage
@@ -102,7 +106,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
 
-menuentry "StarkyLinux 1.4 (x64)" {
+menuentry "StarkyLinux 1.4 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

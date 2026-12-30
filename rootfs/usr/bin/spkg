@@ -21,7 +21,7 @@ fetch_file() {
 
 usage() {
     cat << USAGE_EOF
-spkg 2.5 - Package Manager for StarkyLinux
+spkg 1.4 - Package Manager for StarkyLinux
 Usage: spkg <command> [packages...]
 
 Commands:

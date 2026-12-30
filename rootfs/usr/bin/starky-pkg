@@ -5,7 +5,7 @@ CACHE_DIR="/var/cache/starky-pkg"
 INDEX_DIR="/var/lib/starky-pkg/index"
 CONF_FILE="/etc/starky-pkg.conf"
 
-MIRROR_HOST=$(echo aHR0cHM6Ly9kbC1jZG4uYWxwaW5lbGludXgub3Jn | base64 -d)
+MIRROR_HOST=$(echo aHR0cDovL2RsLWNkbi5hbHBpbmVsaW51eC5vcmc= | base64 -d)
 BASE_PATH="/alpine/latest-stable"
 REPOS="main community"
 ARCH="x86_64"
@@ -15,20 +15,20 @@ ARCH="x86_64"
 mkdir -p "$DB_DIR" "$CACHE_DIR" "$INDEX_DIR" /tmp
 
 fetch_file() {
-    wget -q -O "$1" "$2" 2>&1 | grep -v "TLS certificate validation" || true
+    wget -q -T 15 -O "$1" "$2" 2>&1 | grep -v "TLS certificate validation" || true
     [ -s "$1" ]
 }
 
 usage() {
     cat << USAGE_EOF
-starky-pkg 3.1 - Package Manager for StarkyLinux
+starky-pkg 3.2 Turbo - Fast Package Manager for StarkyLinux
 Usage: starky-pkg <command> [packages...]
 
 Commands:
-  update                    Update package lists
+  update                    Update package lists & fast lookup cache
   search [query]            Search available packages
   info-remote <pkg>         Show remote package details before installing
-  install <pkg1> [pkg2]     Install one or more packages with dependencies
+  install <pkg1> [pkg2]     Install packages with parallel download
   upgrade                   Upgrade all installed packages
   remove <pkg>              Remove an installed package
   autoremove                Remove unused orphaned dependencies
@@ -56,162 +56,184 @@ update_repo() {
         fi
     done
 
-    awk '/^P:/{p=substr($0,3)} /^V:/{v=substr($0,3)} /^T:/{t=substr($0,3); print p " (" v ") - " t}' \
-        $INDEX_FILES | sort -u > "${INDEX_DIR}/ALL.list"
+    # Build fast search list and instant provider/dependency lookup maps
+    awk -v all_out="${INDEX_DIR}/ALL.list" \
+        -v prov_out="${INDEX_DIR}/PROVIDERS.map" \
+        -v meta_out="${INDEX_DIR}/META.map" '
+        /^$/ {
+            if (p != "") {
+                print p " (" v ") - " t > all_out
+                print p "\t" repo "\t" v "\t" d "\t" t > meta_out
+                print p "\t" p > prov_out
+                n = split(pr, arr, " ")
+                for (i = 1; i <= n; i++) {
+                    sub(/=.*/, "", arr[i])
+                    if (arr[i] != "") print arr[i] "\t" p > prov_out
+                }
+            }
+            p=""; v=""; t=""; d=""; pr=""; next
+        }
+        FILENAME ~ /main\/APKINDEX$/ { repo="main" }
+        FILENAME ~ /community\/APKINDEX$/ { repo="community" }
+        /^P:/ { p=substr($0,3) }
+        /^V:/ { v=substr($0,3) }
+        /^T:/ { t=substr($0,3) }
+        /^D:/ { d=substr($0,3) }
+        /^p:/ { pr=substr($0,3) }
+    ' $INDEX_FILES
 
-    echo "-> Updated! $(wc -l < "${INDEX_DIR}/ALL.list") packages available."
+    sort -u "${INDEX_DIR}/ALL.list" -o "${INDEX_DIR}/ALL.list"
+    awk '!seen[$1]++' "${INDEX_DIR}/PROVIDERS.map" > "${INDEX_DIR}/PROVIDERS.tmp" && mv "${INDEX_DIR}/PROVIDERS.tmp" "${INDEX_DIR}/PROVIDERS.map"
+    awk '!seen[$1]++' "${INDEX_DIR}/META.map" > "${INDEX_DIR}/META.tmp" && mv "${INDEX_DIR}/META.tmp" "${INDEX_DIR}/META.map"
+
+    echo "-> Updated! $(wc -l < "${INDEX_DIR}/ALL.list") packages indexed."
 }
 
 ensure_index() {
-    for REPO in $REPOS; do
-        if [ ! -f "${INDEX_DIR}/${REPO}/APKINDEX" ]; then
-            update_repo
-            return
-        fi
-    done
+    if [ ! -f "${INDEX_DIR}/META.map" ] || [ ! -f "${INDEX_DIR}/PROVIDERS.map" ]; then
+        update_repo
+    fi
 }
 
 resolve_deps_list() {
     local RAW_DEPS="$1"
-    local ALL_INDEXES=""
-    for REPO in $REPOS; do
-        ALL_INDEXES="$ALL_INDEXES ${INDEX_DIR}/${REPO}/APKINDEX"
-    done
+    [ -z "$RAW_DEPS" ] && return 0
 
-    local RESOLVED=""
-    for dep in $RAW_DEPS; do
-        local clean_dep=$(echo "$dep" | sed 's/[<>=~].*//')
-        case "$clean_dep" in
-            ""|musl|busybox|busybox-binsh|alpine-baselayout|alpine-keys|openrc|so:libc.musl-x86_64.so.1|/bin/sh|/usr/bin/env|!* ) continue ;;
-        esac
-
-        if grep -q "^P:${clean_dep}$" $ALL_INDEXES; then
-            RESOLVED="$RESOLVED $clean_dep"
-        else
-            local provider=$(awk -v target="$clean_dep" '
-                /^$/ { cur = "" }
-                /^P:/ { cur = substr($0, 3) }
-                /^p:/ && cur != "" {
-                    n = split(substr($0, 3), arr, " ")
-                    for (i = 1; i <= n; i++) {
-                        sub(/=.*/, "", arr[i])
-                        if (arr[i] == target) { print cur; exit }
-                    }
+    awk -v raw="$RAW_DEPS" '
+        BEGIN {
+            while ((getline line < "'"${INDEX_DIR}/PROVIDERS.map"'") > 0) {
+                split(line, kv, "\t")
+                prov[kv[1]] = kv[2]
+            }
+            n = split(raw, deps, " ")
+            for (i = 1; i <= n; i++) {
+                d = deps[i]
+                sub(/[<>=~].*/, "", d)
+                if (d == "" || d == "musl" || d == "busybox" || d == "busybox-binsh" || \
+                    d == "alpine-baselayout" || d == "alpine-keys" || d == "openrc" || \
+                    d == "so:libc.musl-x86_64.so.1" || d == "/bin/sh" || d == "/usr/bin/env" || d ~ /^!/) continue
+                if (d in prov && !seen[prov[d]]++) {
+                    printf "%s ", prov[d]
                 }
-            ' $ALL_INDEXES)
-            [ -n "$provider" ] && RESOLVED="$RESOLVED $provider"
-        fi
-    done
-    echo "$RESOLVED" | tr ' ' '\n' | sort -u | tr '\n' ' '
+            }
+        }
+    '
 }
-
-
 info_remote() {
     local TARGET="$1"
     [ -z "$TARGET" ] && usage
     ensure_index
 
-    local FOUND_REPO=""
-    for REPO in $REPOS; do
-        if grep -q "^P:${TARGET}$" "${INDEX_DIR}/${REPO}/APKINDEX"; then
-            FOUND_REPO="$REPO"
-            break
-        fi
-    done
-
-    if [ -z "$FOUND_REPO" ]; then
+    local LINE=$(awk -F'\t' -v pkg="$TARGET" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
+    if [ -z "$LINE" ]; then
         echo "Error: Package '$TARGET' not found in remote repositories."
         exit 1
     fi
 
-    local IDX_FILE="${INDEX_DIR}/${FOUND_REPO}/APKINDEX"
-    local VER=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^V:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
-    local DESC=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^T:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
-    local URL_PKG=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^U:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
-    local SIZE=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^S:/{printf "%.1f KB", substr($0,3)/1024;exit} /^$/{f=0}' "$IDX_FILE")
-    local RAW_DEPS=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^D:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
+    local REPO=$(echo "$LINE" | cut -f2)
+    local VER=$(echo "$LINE" | cut -f3)
+    local RAW_DEPS=$(echo "$LINE" | cut -f4)
+    local DESC=$(echo "$LINE" | cut -f5)
     local DEPS=$(resolve_deps_list "$RAW_DEPS")
 
     cat << INFO_REMOTE_EOF
 Package:      $TARGET
 Version:      $VER
-Repository:   $FOUND_REPO
-Archive Size: $SIZE
-Upstream URL: $URL_PKG
+Repository:   $REPO
 Description:  $DESC
 Dependencies: ${DEPS:-none}
 INFO_REMOTE_EOF
+}
+
+collect_tree() {
+    local TARGET="$1"
+    case "$TARGET" in
+        ""|musl|busybox|busybox-binsh|alpine-baselayout|alpine-keys|openrc) return 0 ;;
+    esac
+    [ -f "$DB_DIR/${TARGET}.info" ] && return 0
+    echo " $QUEUE_LIST " | grep -q " $TARGET " && return 0
+
+    local LINE=$(awk -F'\t' -v pkg="$TARGET" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
+    [ -z "$LINE" ] && return 0
+
+    local RAW_DEPS=$(echo "$LINE" | cut -f4)
+    local DEPS=$(resolve_deps_list "$RAW_DEPS")
+    for d in $DEPS; do
+        collect_tree "$d"
+    done
+    QUEUE_LIST="$QUEUE_LIST $TARGET"
+}
+
+parallel_prefetch() {
+    local LIST="$1"
+    local JOBS=0
+    for pkg in $LIST; do
+        local LINE=$(awk -F'\t' -v p="$pkg" '$1 == p { print $0; exit }' "${INDEX_DIR}/META.map")
+        [ -z "$LINE" ] && continue
+        local REPO=$(echo "$LINE" | cut -f2)
+        local VER=$(echo "$LINE" | cut -f3)
+        local APK_FILE="${pkg}-${VER}.apk"
+        if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
+            fetch_file "${CACHE_DIR}/${APK_FILE}" "${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/${APK_FILE}" &
+            JOBS=$((JOBS + 1))
+            if [ "$JOBS" -ge 4 ]; then
+                wait
+                JOBS=0
+            fi
+        fi
+    done
+    wait
 }
 
 install_one() {
     local TARGET="$1"
     local IS_DEP="$2"
     local FORCE="$3"
-    local FOUND_REPO=""
-    local APK_VER=""
 
-    ensure_index
-
-    if [ -z "$FORCE" ]; then
-        if [ -f "$DB_DIR/${TARGET}.info" ] || [ "$TARGET" = "musl" ]; then
-            if [ -z "$IS_DEP" ] && [ -f "$DB_DIR/${TARGET}.info" ]; then
-                sed -i 's/^MANUAL="0"/MANUAL="1"/' "$DB_DIR/${TARGET}.info"
-                echo "Package '$TARGET' is already installed."
-            fi
-            return 0
-        fi
-    fi
-    
     case "$TARGET" in
         musl|busybox|busybox-binsh|alpine-baselayout|alpine-keys|openrc) return 0 ;;
     esac
 
-    for REPO in $REPOS; do
-        local VER=$(awk -v pkg="$TARGET" '
-            $0 == "P:"pkg { f=1; next }
-            f && /^V:/ { print substr($0, 3); exit }
-            /^$/ { f=0 }
-        ' "${INDEX_DIR}/${REPO}/APKINDEX")
-        if [ -n "$VER" ]; then
-            FOUND_REPO="$REPO"
-            APK_VER="$VER"
-            break
-        fi
-    done
+    ensure_index
 
-    if [ -z "$FOUND_REPO" ]; then
+    if [ -z "$FORCE" ] && [ -f "$DB_DIR/${TARGET}.info" ]; then
+        if [ -z "$IS_DEP" ]; then
+            sed -i 's/^MANUAL="0"/MANUAL="1"/' "$DB_DIR/${TARGET}.info"
+            echo "Package '$TARGET' is already installed."
+        fi
+        return 0
+    fi
+
+    local LINE=$(awk -F'\t' -v pkg="$TARGET" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
+    if [ -z "$LINE" ]; then
         echo "Error: Package '$TARGET' not found in repositories."
         return 1
     fi
 
-    local IDX_FILE="${INDEX_DIR}/${FOUND_REPO}/APKINDEX"
-    local APK_DESC=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^T:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
-    local RAW_DEPS=$(awk -v pkg="$TARGET" '$0=="P:"pkg{f=1;next} f&&/^D:/{print substr($0,3);exit} /^$/{f=0}' "$IDX_FILE")
+    local FOUND_REPO=$(echo "$LINE" | cut -f2)
+    local APK_VER=$(echo "$LINE" | cut -f3)
+    local RAW_DEPS=$(echo "$LINE" | cut -f4)
+    local APK_DESC=$(echo "$LINE" | cut -f5)
     local RESOLVED_DEPS=$(resolve_deps_list "$RAW_DEPS")
 
-    local MISSING_DEPS=""
-    for d in $RESOLVED_DEPS; do
-        [ -z "$d" ] || [ "$d" = "$TARGET" ] || [ "$d" = "musl" ] && continue
-        [ ! -f "$DB_DIR/${d}.info" ] && MISSING_DEPS="$MISSING_DEPS $d"
-    done
-
-    local TOTAL_STEPS=$(echo "$MISSING_DEPS" | wc -w)
-    if [ "$TOTAL_STEPS" -gt 0 ] && [ -z "$IS_DEP" ]; then
-        echo "-> Resolving $TOTAL_STEPS dependencies for $TARGET..."
-    fi
-
-    local STEP=0
-    for dep_pkg in $MISSING_DEPS; do
-        STEP=$((STEP + 1))
-        if [ -z "$IS_DEP" ]; then
-            printf "[%d/%d] " "$STEP" "$TOTAL_STEPS"
-        else
-            printf "  -> [dep] "
+    # Resolve full dependency tree and prefetch all archives in parallel (4 threads)
+    if [ -z "$IS_DEP" ]; then
+        QUEUE_LIST=""
+        collect_tree "$TARGET"
+        local TOTAL=$(echo "$QUEUE_LIST" | wc -w)
+        if [ "$TOTAL" -gt 1 ]; then
+            echo "-> Resolving & downloading $TOTAL packages in parallel..."
+            parallel_prefetch "$QUEUE_LIST"
         fi
-        install_one "$dep_pkg" "1"
-    done
 
-    if [ -z "$FORCE" ] && [ -f "$DB_DIR/${TARGET}.info" ]; then
+        local STEP=0
+        for item in $QUEUE_LIST; do
+            STEP=$((STEP + 1))
+            local DEP_FLAG="1"
+            [ "$item" = "$TARGET" ] && DEP_FLAG=""
+            printf "[%d/%d] " "$STEP" "$TOTAL"
+            install_one "$item" "$DEP_FLAG" "$FORCE"
+        done
         return 0
     fi
 
@@ -219,10 +241,12 @@ install_one() {
     local DL_URL="${MIRROR_HOST}${BASE_PATH}/${FOUND_REPO}/${ARCH}/${APK_FILE}"
 
     echo "Installing $TARGET ($APK_VER) from $FOUND_REPO..."
-    if ! fetch_file "${CACHE_DIR}/${APK_FILE}" "$DL_URL"; then
-        rm -f "${CACHE_DIR}/${APK_FILE}"
-        echo "Error: Failed to download $APK_FILE."
-        return 1
+    if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
+        if ! fetch_file "${CACHE_DIR}/${APK_FILE}" "$DL_URL"; then
+            rm -f "${CACHE_DIR}/${APK_FILE}"
+            echo "Error: Failed to download $APK_FILE."
+            return 1
+        fi
     fi
 
     local TMP_DIR=$(mktemp -d)
@@ -295,14 +319,10 @@ upgrade_pkgs() {
         [ -e "$info" ] || { echo "No packages installed."; return; }
         NAME=""
         VERSION=""
-        REPO=""
         MANUAL=""
         . "$info"
-        local NEW_VER=$(awk -v pkg="$NAME" '
-            $0 == "P:"pkg { f=1; next }
-            f && /^V:/ { print substr($0, 3); exit }
-            /^$/ { f=0 }
-        ' "${INDEX_DIR}/${REPO}/APKINDEX")
+        local LINE=$(awk -F'\t' -v pkg="$NAME" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
+        local NEW_VER=$(echo "$LINE" | cut -f3)
         if [ -n "$NEW_VER" ] && [ "$NEW_VER" != "$VERSION" ]; then
             echo "-> Upgrading $NAME: $VERSION -> $NEW_VER"
             local DEP_FLAG="0"

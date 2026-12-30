@@ -56,7 +56,6 @@ update_repo() {
         fi
     done
 
-    # Build fast search list and instant provider/dependency lookup maps
     awk -v all_out="${INDEX_DIR}/ALL.list" \
         -v prov_out="${INDEX_DIR}/PROVIDERS.map" \
         -v meta_out="${INDEX_DIR}/META.map" '
@@ -216,7 +215,6 @@ install_one() {
     local APK_DESC=$(echo "$LINE" | cut -f5)
     local RESOLVED_DEPS=$(resolve_deps_list "$RAW_DEPS")
 
-    # Resolve full dependency tree and prefetch all archives in parallel (4 threads)
     if [ -z "$IS_DEP" ]; then
         QUEUE_LIST=""
         collect_tree "$TARGET"
@@ -230,7 +228,7 @@ install_one() {
         for item in $QUEUE_LIST; do
             STEP=$((STEP + 1))
             local DEP_FLAG="1"
-            [ "$item" = "$TARGET" ] && DEP_FLAG=""
+            [ "$item" = "$TARGET" ] && DEP_FLAG="2"
             printf "[%d/%d] " "$STEP" "$TOTAL"
             install_one "$item" "$DEP_FLAG" "$FORCE"
         done

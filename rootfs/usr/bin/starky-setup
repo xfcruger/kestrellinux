@@ -1,0 +1,67 @@
+#!/bin/sh
+
+clear
+cat << 'EOF'
+  ____  _             _          ____       _               
+ / ___|| |_ __ _ _ __| | ___   _/ ___|  ___| |_ _   _ _ __  
+ \___ \| __/ _` | '__| |/ / | | \___ \ / _ \ __| | | | '_ \ 
+  ___) | || (_| | |  |   <| |_| |___) |  __/ |_| |_| | |_) |
+
+ |____/ \__\__,_|_|  |_|\_\\__, |____/ \___|\__|\__,_| .__/ 
+                           |___/                     |_|    
+        Welcome to StarkyLinux 1.5 Setup Wizard!
+EOF
+echo ""
+
+# 1. Hostname
+CURRENT_HOST=$(hostname)
+printf "[1/4] Enter hostname [current: %s]: " "$CURRENT_HOST"
+read -r NEW_HOST
+if [ -n "$NEW_HOST" ]; then
+    echo "$NEW_HOST" > /etc/hostname
+    hostname "$NEW_HOST"
+    echo "-> Hostname set to '$NEW_HOST'."
+fi
+echo ""
+
+# 2. Root password
+printf "[2/4] Do you want to set a root password? [y/N]: "
+read -r SET_PASS
+if [ "$SET_PASS" = "y" ] || [ "$SET_PASS" = "Y" ]; then
+    passwd root
+fi
+echo ""
+
+# 3. Timezone
+echo "[3/4] Select Timezone:"
+echo "  1) UTC (Default)"
+echo "  2) Europe/Moscow (UTC+3)"
+echo "  3) Asia/Yakutsk (UTC+9)"
+echo "  4) Custom POSIX TZ string (e.g. EST5EDT)"
+printf "Choice [1-4]: "
+read -r TZ_CHOICE
+
+case "$TZ_CHOICE" in
+    2) TZ_VAL="MSK-3" ;;
+    3) TZ_VAL="YAKT-9" ;;
+    4)
+        printf "Enter POSIX TZ string: "
+        read -r TZ_VAL
+        ;;
+    *) TZ_VAL="UTC0" ;;
+esac
+
+echo "$TZ_VAL" > /etc/TZ
+export TZ="$TZ_VAL"
+echo "-> Timezone configured ($TZ_VAL)."
+echo ""
+
+# 4. Starter packages
+printf "[4/4] Install recommended starter pack (fastfetch, nano, htop, curl)? [y/N]: "
+read -r INSTALL_STARTER
+if [ "$INSTALL_STARTER" = "y" ] || [ "$INSTALL_STARTER" = "Y" ]; then
+    spkg install fastfetch nano htop curl
+fi
+
+echo ""
+echo "=== Setup complete! Enjoy StarkyLinux 1.5! ==="

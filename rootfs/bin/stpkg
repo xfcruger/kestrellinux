@@ -4,8 +4,8 @@ set -e
 HOST="dl-cdn.alpinelinux.org"
 BASE="alpine/latest-stable"
 ARCH="x86_64"
-DB="/var/lib/spkg"
-CACHE="/tmp/spkg"
+DB="/var/lib/stpkg"
+CACHE="/tmp/stpkg"
 APK="$DB/apk.static"
 
 REPO_MAIN="http://${HOST}/${BASE}/main/${ARCH}"
@@ -92,7 +92,7 @@ install_pkg() {
 
     wget -q -O "$CACHE/$FILE" "$URL"
     "$APK" info -L "$CACHE/$FILE" 2>/dev/null | sed '1d' | sort -r > "$DB/$PKG.list" || true
-    "$APK" add --allow-untrusted --force-broken-world --force-non-repository --no-network --no-scripts "$CACHE/$FILE"
+    "$APK" add --allow-untrusted --force-broken-world --force-non-repository --no-network --no-scripts "$CACHE/$FILE" >/dev/null
 
     rm -f "$CACHE/$FILE" "$CACHE/.lock_$PKG"
     printf 'ok\n'
@@ -103,12 +103,12 @@ case "${1:-}" in
         update_index
         ;;
     search)
-        [ -n "${2:-}" ] || { echo "Usage: spkg search <name>"; exit 1; }
+        [ -n "${2:-}" ] || { echo "Usage: stpkg search <name>"; exit 1; }
         [ -s "$CACHE/index.db" ] || update_index
         awk -F'|' -v q="$2" 'index($1, q) { printf "%s %s - %s\n", $1, $2, $6 }' "$CACHE/index.db"
         ;;
     install)
-        [ -n "${2:-}" ] || { echo "Usage: spkg install <package>"; exit 1; }
+        [ -n "${2:-}" ] || { echo "Usage: stpkg install <package>"; exit 1; }
         [ -s "$CACHE/index.db" ] || update_index
         printf ':: Installing %s...\n' "$2"
         install_pkg "musl" "0"
@@ -117,7 +117,7 @@ case "${1:-}" in
         printf ':: Done.\n'
         ;;
     remove)
-        [ -n "${2:-}" ] || { echo "Usage: spkg remove <package>"; exit 1; }
+        [ -n "${2:-}" ] || { echo "Usage: stpkg remove <package>"; exit 1; }
         case "$2" in
             musl|busybox|busybox-binsh|alpine-baselayout|alpine-baselayout-data)
                 echo "error: cannot remove protected package '$2'" >&2; exit 1 ;;
@@ -131,6 +131,6 @@ case "${1:-}" in
         ls -1 "$DB" 2>/dev/null | sed -e 's/\.list$//' -e '/^apk\.static$/d'
         ;;
     *)
-        echo "Usage: spkg <update|search|install|remove|list> [package]"
+        echo "Usage: stpkg <update|search|install|remove|list> [package]"
         ;;
 esac

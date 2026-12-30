@@ -23,7 +23,7 @@ mkdir -p "${WORK_DIR}/src"
 cd "${WORK_DIR}/src"
 
 if [ ! -f "linux-${KERNEL_VER}.tar.xz" ]; then
-    wget --show-progress "https://kernel.org{KERNEL_VER}.tar.xz"
+    wget --show-progress "https://kernel.org"
 fi
 tar -xf "linux-${KERNEL_VER}.tar.xz"
 cd "linux-${KERNEL_VER}"
@@ -38,7 +38,7 @@ cp arch/x86/boot/bzImage "${ISO_DIR}/boot/vmlinuz"
 echo "=== [3/5] Сборка статического BusyBox ${BUSYBOX_VER} ==="
 cd "${WORK_DIR}/src"
 if [ ! -f "busybox-${BUSYBOX_VER}.tar.bz2" ]; then
-    wget --show-progress "https://busybox.net{BUSYBOX_VER}.tar.bz2"
+    wget --show-progress "https://busybox.net"
 fi
 tar -xf "busybox-${BUSYBOX_VER}.tar.bz2"
 cd "busybox-${BUSYBOX_VER}"

@@ -137,7 +137,6 @@ chmod +x "${INITRAMFS_DIR}/init"
 chmod +x "${INITRAMFS_DIR}/etc/init.d/rcS"
 chmod +x "${INITRAMFS_DIR}/usr/bin/starky-pkg"
 chmod +x "${INITRAMFS_DIR}/usr/bin/starky-install"
-[ -f "${INITRAMFS_DIR}/usr/bin/starky-setup" ] && chmod +x "${INITRAMFS_DIR}/usr/bin/starky-setup"
 chmod +x "${INITRAMFS_DIR}/usr/share/udhcpc/default.script"
 ln -sf starky-pkg "${INITRAMFS_DIR}/usr/bin/pkg"
 

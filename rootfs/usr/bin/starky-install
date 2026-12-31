@@ -91,6 +91,9 @@ for dir in bin sbin etc lib root usr var; do
     [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
 done
 
+cp -a /init /mnt/target/init
+chmod +x /mnt/target/init
+
 [ ! -e /mnt/target/lib/ld-musl-x86_64.so.1 ] && ln -sf libc.musl-x86_64.so.1 /mnt/target/lib/ld-musl-x86_64.so.1
 
 mkdir -p /mnt/bootmedia

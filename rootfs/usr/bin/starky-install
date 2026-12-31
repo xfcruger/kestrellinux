@@ -221,7 +221,7 @@ echo "$TZ_NAME" > /mnt/target/etc/timezone
 sed -i '/^export TZ=/d' /mnt/target/etc/profile 2>/dev/null || true
 echo "export TZ=\"$TZ_NAME\"" >> /mnt/target/etc/profile
 
-# Apply Login Mode
+# Apply Login Mode (force login prompt if a regular user is created)
 if [ "$REQ_LOGIN" = "y" ] || [ "$REQ_LOGIN" = "Y" ] || [ -n "$NEW_USER" ]; then
     sed -i 's|^tty1::respawn:-/bin/sh|tty1::respawn:/sbin/getty 38400 tty1|' /mnt/target/etc/inittab
 fi
@@ -232,10 +232,14 @@ mount --bind /proc /mnt/target/proc
 mount --bind /sys /mnt/target/sys
 cp /etc/resolv.conf /mnt/target/etc/resolv.conf
 
+# Ensure /etc/shadow and /home exist in target system
+[ ! -f /mnt/target/etc/shadow ] && echo "root::0:0:99999:7:::" > /mnt/target/etc/shadow && chmod 600 /mnt/target/etc/shadow
+mkdir -p /mnt/target/home
+
 # Set root password inside target system
 if [ "$SET_PASS" = "y" ] || [ "$SET_PASS" = "Y" ]; then
     echo "-> Setting password for 'root':"
-    chroot /mnt/target /bin/passwd root
+    chroot /mnt/target /usr/bin/passwd root
 fi
 
 # Configure Keyboard Layout
@@ -258,9 +262,9 @@ chroot /mnt/target /usr/bin/starky-pkg install $PKGS_TO_INSTALL
 # Create regular user and configure sudo
 if [ -n "$NEW_USER" ]; then
     echo "-> Creating user '$NEW_USER' with sudo privileges:"
-    chroot /mnt/target /sbin/adduser -s /bin/sh "$NEW_USER"
+    chroot /mnt/target /usr/sbin/adduser -s /bin/sh "$NEW_USER"
     for grp in wheel audio video input netdev; do
-        chroot /mnt/target /sbin/addgroup "$NEW_USER" "$grp" 2>/dev/null || true
+        chroot /mnt/target /usr/sbin/addgroup "$NEW_USER" "$grp" 2>/dev/null || true
     done
     mkdir -p /mnt/target/etc/sudoers.d
     echo "%wheel ALL=(ALL:ALL) ALL" > /mnt/target/etc/sudoers.d/wheel

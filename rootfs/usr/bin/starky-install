@@ -3,7 +3,7 @@ set -e
 
 clear
 echo "=========================================================="
-echo "      StarkyLinux 1.9 Interactive System Installer        "
+echo "            StarkyLinux 2.0 System Installer              "
 echo "=========================================================="
 echo ""
 
@@ -184,7 +184,7 @@ if [ "$BOOT_MODE" = "UEFI" ]; then
     mount "$EFI_PART" /mnt/target/boot/efi
 fi
 
-echo "-> Copying StarkyLinux 1.9 base system..."
+echo "-> Copying StarkyLinux 2.0 base system..."
 mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt
 chmod 1777 /mnt/target/tmp
 
@@ -292,6 +292,6 @@ sync
 
 echo ""
 echo "=========================================================="
-echo "  StarkyLinux 1.9 installed and configured successfully!  "
+echo "  StarkyLinux 2.0 installed and configured successfully!  "
 echo "  Remove Live CD and type 'reboot'.                       "
 echo "=========================================================="

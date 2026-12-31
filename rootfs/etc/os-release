@@ -1,5 +1,5 @@
 NAME="StarkyLinux"
-VERSION="1.7"
+VERSION="1.8"
 ID=starkylinux
-PRETTY_NAME="StarkyLinux 1.7 (x86_64)"
+PRETTY_NAME="StarkyLinux 1.8 (x86_64)"
 HOME_URL="https://github.com/xfcruger/starkylinux"

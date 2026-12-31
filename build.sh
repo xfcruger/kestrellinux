@@ -141,15 +141,15 @@ cd "${INITRAMFS_DIR}"
 find . -print0 | cpio --null -ov --format=newc 2>/dev/null | xz -9 --check=crc32 > "${ISO_DIR}/boot/initrd.img"
 
 echo "=== [6/6] Configuring GRUB and creating ISO ==="
-cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
-set timeout=2
+cat << EOF > /mnt/target/boot/grub/grub.cfg
+set timeout=3
 set default=0
 
 menuentry "StarkyLinux 1.7 (x86_64)" {
-    linux /boot/vmlinuz quiet loglevel=3 console=tty1
+    linux /boot/vmlinuz root=${ROOT_PART} rw rootwait loglevel=3
     initrd /boot/initrd.img
 }
-GRUB_EOF
+EOF
 
 cd "${ROOT_DIR}"
 grub-mkrescue -o "${ISO_NAME}" "${ISO_DIR}" 2>/dev/null

@@ -1,8 +1,8 @@
 #!/bin/bash
 set -e
 
-DISTRO_NAME="starkylinux"
-VERSION="2.0"
+DISTRO_NAME="kestrellinux"
+VERSION="2.1"
 ARCH="x86_64"
 ISO_NAME="${DISTRO_NAME}-${VERSION}-${ARCH}.iso"
 
@@ -44,6 +44,8 @@ else
     cd "linux-${KERNEL_VER}"
 
     make x86_64_defconfig
+
+    # --- 1. Загрузка, UEFI и файловые системы ---
     scripts/config --enable BLK_DEV_INITRD
     scripts/config --enable EFI
     scripts/config --enable EFI_STUB
@@ -54,6 +56,8 @@ else
     scripts/config --enable NTFS3_FS
     scripts/config --enable ISO9660_FS
     scripts/config --enable ACPI
+
+    # --- 2. Диски, NVMe, SATA и USB-накопители ---
     scripts/config --enable BLK_DEV_NVME
     scripts/config --enable SCSI
     scripts/config --enable BLK_DEV_SD
@@ -61,14 +65,20 @@ else
     scripts/config --enable SATA_AHCI
     scripts/config --enable VMWARE_PVSCSI
     scripts/config --enable USB_STORAGE
+
+    # --- 3. Сжатая оперативная память (ZRAM) ---
     scripts/config --enable ZSMALLOC
     scripts/config --enable ZRAM
     scripts/config --enable CRYPTO_LZ4
     scripts/config --enable ZRAM_DEF_COMP_LZ4
+
+    # --- 4. Графика и вывод изображения (DRM / Framebuffer) ---
     scripts/config --enable DRM
     scripts/config --enable DRM_FBDEV_EMULATION
     scripts/config --enable DRM_SIMPLEDRM
     scripts/config --enable DRM_VMWGFX
+
+    # --- 5. Сеть (Ethernet и Wi-Fi для ноутбуков) ---
     scripts/config --enable PCI
     scripts/config --enable E1000
     scripts/config --enable E1000E
@@ -79,6 +89,8 @@ else
     scripts/config --enable IWLMVM
     scripts/config --enable ATH9K
     scripts/config --enable RTW88
+
+    # --- 6. Клавиатура, мышь, тачпады и звук ---
     scripts/config --enable HID_GENERIC
     scripts/config --enable USB_HID
     scripts/config --enable I2C_HID
@@ -86,9 +98,13 @@ else
     scripts/config --enable SOUND
     scripts/config --enable SND
     scripts/config --enable SND_HDA_INTEL
+
+    # --- 7. Виртуализация (QEMU / KVM VirtIO) ---
     scripts/config --enable VIRTIO_PCI
     scripts/config --enable VIRTIO_BLK
     scripts/config --enable VIRTIO_NET
+
+    # --- 8. Оптимизация размера ядра ---
     scripts/config --disable DEBUG_INFO
     make olddefconfig
 
@@ -130,25 +146,26 @@ fi
 tar -xzf "${CACHE_DIR}/musl.apk" -C "${INITRAMFS_DIR}" 2>/dev/null || true
 rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN*
 
-echo "=== [5/6] Configuring rootfs, starky-pkg, and tools ==="
+echo "=== [5/6] Configuring rootfs, kespkg, and kesinstall ==="
 cp -r "${ROOT_DIR}/rootfs/"* "${INITRAMFS_DIR}/"
 chmod 1777 "${INITRAMFS_DIR}/tmp"
+chmod 600 "${INITRAMFS_DIR}/etc/shadow" 2>/dev/null || true
 chmod +x "${INITRAMFS_DIR}/init"
 chmod +x "${INITRAMFS_DIR}/etc/init.d/rcS"
-chmod +x "${INITRAMFS_DIR}/usr/bin/starky-pkg"
-chmod +x "${INITRAMFS_DIR}/usr/bin/starky-install"
+chmod +x "${INITRAMFS_DIR}/usr/bin/kespkg"
+chmod +x "${INITRAMFS_DIR}/usr/bin/kesinstall"
 chmod +x "${INITRAMFS_DIR}/usr/share/udhcpc/default.script"
-ln -sf starky-pkg "${INITRAMFS_DIR}/usr/bin/pkg"
+ln -sf kespkg "${INITRAMFS_DIR}/usr/bin/pkg"
 
 cd "${INITRAMFS_DIR}"
 find . -print0 | cpio --null -ov --format=newc 2>/dev/null | xz -9 --check=crc32 > "${ISO_DIR}/boot/initrd.img"
 
 echo "=== [6/6] Configuring GRUB and creating ISO ==="
 cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
-set timeout=3
+set timeout=2
 set default=0
 
-menuentry "StarkyLinux 2.0 (x86_64)" {
+menuentry "KestrelLinux 2.1 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

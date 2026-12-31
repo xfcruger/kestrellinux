@@ -45,13 +45,6 @@ else
 
     make x86_64_defconfig
     scripts/config --enable BLK_DEV_INITRD
-    scripts/config --enable BLK_DEV_NVME
-    scripts/config --enable SCSI
-    scripts/config --enable BLK_DEV_SD
-    scripts/config --enable ATA
-    scripts/config --enable SATA_AHCI
-    scripts/config --enable VMWARE_PVSCSI
-    scripts/config --enable USB_STORAGE
     scripts/config --enable EFI
     scripts/config --enable EFI_STUB
     scripts/config --enable EFIVAR_FS
@@ -61,16 +54,27 @@ else
     scripts/config --enable NTFS3_FS
     scripts/config --enable ISO9660_FS
     scripts/config --enable ACPI
+    scripts/config --enable BLK_DEV_NVME
+    scripts/config --enable SCSI
+    scripts/config --enable BLK_DEV_SD
+    scripts/config --enable ATA
+    scripts/config --enable SATA_AHCI
+    scripts/config --enable VMWARE_PVSCSI
+    scripts/config --enable USB_STORAGE
+    scripts/config --enable ZSMALLOC
+    scripts/config --enable ZRAM
+    scripts/config --enable CRYPTO_LZ4
+    scripts/config --enable ZRAM_DEF_COMP_LZ4
     scripts/config --enable DRM
     scripts/config --enable DRM_FBDEV_EMULATION
     scripts/config --enable DRM_SIMPLEDRM
     scripts/config --enable DRM_VMWGFX
+    scripts/config --enable PCI
     scripts/config --enable E1000
     scripts/config --enable E1000E
     scripts/config --enable R8169
     scripts/config --enable CFG80211
     scripts/config --enable MAC80211
-    scripts/config --enable PCI
     scripts/config --enable IWLWIFI
     scripts/config --enable IWLMVM
     scripts/config --enable ATH9K

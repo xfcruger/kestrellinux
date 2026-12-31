@@ -1,95 +1,68 @@
 #!/bin/sh
 
-clear
-cat << 'EOF'
-  ____  _             _          ____       _               
- / ___|| |_ __ _ _ __| | ___   _/ ___|  ___| |_ _   _ _ __  
- \___ \| __/ _` | '__| |/ / | | \___ \ / _ \ __| | | | '_ \ 
-  ___) | || (_| | |  |   <| |_| |___) |  __/ |_| |_| | |_) |
- |____/ \__\__,_|_|  |_|\_\\__, |____/ \___|\__|\__,_| .__/ 
-                           |___/                     |_|    
-        Welcome to StarkyLinux 1.7 Setup Wizard!
-EOF
+echo "=== Welcome to StarkyLinux 1.8 Setup Wizard! ==="
 echo ""
 
-# 1. Hostname
-CURRENT_HOST=$(hostname)
-printf "[1/4] Enter hostname [current: %s]: " "$CURRENT_HOST"
+printf "[1/4] Enter new hostname (current: $(hostname)): "
 read -r NEW_HOST
 if [ -n "$NEW_HOST" ]; then
     echo "$NEW_HOST" > /etc/hostname
     hostname "$NEW_HOST"
+    echo "127.0.0.1 localhost $NEW_HOST" > /etc/hosts
     echo "-> Hostname set to '$NEW_HOST'."
 fi
 echo ""
 
-# 2. Root password
-printf "[2/4] Do you want to set a root password? [y/N]: "
+printf "[2/4] Set password for 'root'? [y/N]: "
 read -r SET_PASS
 if [ "$SET_PASS" = "y" ] || [ "$SET_PASS" = "Y" ]; then
     passwd root
 fi
 echo ""
 
-# 3. Timezone with interactive scrollable list ('L' to view, 'q' to exit list)
-TZ_LIST="
-1|UTC (UTC+0)|UTC0
-2|Europe/London (UTC+0)|GMT0
-3|Europe/Berlin, Paris, Rome (UTC+1)|CET-1
-4|Europe/Kaliningrad, Kyiv (UTC+2)|EET-2
-5|Europe/Moscow, St. Petersburg, Minsk (UTC+3)|MSK-3
-6|Asia/Dubai, Samara (UTC+4)|SAMT-4
-7|Asia/Yekaterinburg, Tashkent (UTC+5)|YEKT-5
-8|Asia/Omsk, Almaty (UTC+6)|OMST-6
-9|Asia/Krasnoyarsk, Novosibirsk, Bangkok (UTC+7)|KRAT-7
-10|Asia/Irkutsk, Beijing, Singapore (UTC+8)|IRKT-8
-11|Asia/Yakutsk, Tokyo, Seoul (UTC+9)|YAKT-9
-12|Asia/Vladivostok, Sydney (UTC+10)|VLAT-10
-13|Asia/Magadan, Sakhalin (UTC+11)|MAGT-11
-14|Asia/Kamchatka, Auckland (UTC+12)|PETT-12
-15|America/New_York, Toronto (UTC-5)|EST5
-16|America/Chicago, Mexico City (UTC-6)|CST6
-17|America/Denver, Phoenix (UTC-7)|MST7
-18|America/Los_Angeles, Vancouver (UTC-8)|PST8
-19|America/Sao_Paulo, Buenos Aires (UTC-3)|BRT3
-"
+printf "[3/4] Configure timezone? [y/N]: "
+read -r SET_TZ
+if [ "$SET_TZ" = "y" ] || [ "$SET_TZ" = "Y" ]; then
+    echo "Loading timezone list (use Space/PageDown to scroll, 'q' to exit)..."
+    sleep 1
+    cat << 'TZ_EOF' | more
+--- EUROPE ---
+  Europe/Moscow      (UTC+3)   | Europe/Kaliningrad (UTC+2)
+  Europe/London      (UTC+0)   | Europe/Berlin      (UTC+1)
+  Europe/Paris       (UTC+1)   | Europe/Kiev        (UTC+2)
+  Europe/Minsk       (UTC+3)   | Europe/Samara      (UTC+4)
 
-echo "[3/4] Timezone Selection:"
-echo "  Popular: [1] UTC  |  [5] Moscow (UTC+3)  |  [11] Yakutsk (UTC+9)"
-echo "  Press 'L' to view all timezones (press 'q' inside list to return)"
+--- ASIA & RUSSIA ---
+  Asia/Yekaterinburg (UTC+5)   | Asia/Omsk          (UTC+6)
+  Asia/Novosibirsk   (UTC+7)   | Asia/Krasnoyarsk   (UTC+7)
+  Asia/Irkutsk       (UTC+8)   | Asia/Yakutsk       (UTC+9)
+  Asia/Vladivostok   (UTC+10)  | Asia/Magadan       (UTC+11)
+  Asia/Kamchatka     (UTC+12)  | Asia/Almaty        (UTC+5)
+  Asia/Tashkent      (UTC+5)   | Asia/Dubai         (UTC+4)
+  Asia/Tokyo         (UTC+9)   | Asia/Shanghai      (UTC+8)
+
+--- AMERICAS & OCEANIA ---
+  America/New_York   (UTC-5)   | America/Chicago    (UTC-6)
+  America/Denver     (UTC-7)   | America/Los_Angeles(UTC-8)
+  America/Sao_Paulo  (UTC-3)   | Australia/Sydney   (UTC+10)
+TZ_EOF
+    echo ""
+    printf "Enter timezone name (e.g. Asia/Yakutsk or Europe/Moscow): "
+    read -r TZ_NAME
+    if [ -n "$TZ_NAME" ]; then
+        echo "$TZ_NAME" > /etc/timezone
+        export TZ="$TZ_NAME"
+        grep -q "export TZ=" /etc/profile || echo "export TZ=\"$TZ_NAME\"" >> /etc/profile
+        echo "-> Timezone set to '$TZ_NAME'."
+    fi
+fi
 echo ""
 
-while true; do
-    printf "Enter timezone number [1-19] or 'L' to list all: "
-    read -r TZ_INPUT
-
-    if [ "$TZ_INPUT" = "l" ] || [ "$TZ_INPUT" = "L" ]; then
-        echo "$TZ_LIST" | awk -F'|' 'NF==3 { printf "  %2s) %-42s [%s]\n", $1, $2, $3 }' | more
-        echo ""
-        continue
-    fi
-
-    MATCH=$(echo "$TZ_LIST" | awk -F'|' -v id="$TZ_INPUT" '$1 == id { print $2 "|" $3; exit }')
-    if [ -n "$MATCH" ]; then
-        TZ_NAME=$(echo "$MATCH" | cut -d'|' -f1)
-        TZ_VAL=$(echo "$MATCH" | cut -d'|' -f2)
-        break
-    else
-        echo "Invalid choice. Enter a number from 1 to 19, or 'L' to see the list."
-    fi
-done
-
-echo "$TZ_VAL" > /etc/TZ
-export TZ="$TZ_VAL"
-echo "-> Timezone set to $TZ_NAME ($TZ_VAL)."
-echo ""
-
-# 4. Starter packages
-printf "[4/4] Install recommended starter pack (fastfetch, nano, htop, curl)? [y/N]: "
-read -r INSTALL_STARTER
-if [ "$INSTALL_STARTER" = "y" ] || [ "$INSTALL_STARTER" = "Y" ]; then
-    starky-pkg install fastfetch nano htop curl
+printf "[4/4] Install starter pack (fastfetch, curl, nano, htop, git)? [y/N]: "
+read -r INST_PACK
+if [ "$INST_PACK" = "y" ] || [ "$INST_PACK" = "Y" ]; then
+    starky-pkg install fastfetch curl nano htop git
 fi
 
 echo ""
-echo "=== Setup complete! Enjoy StarkyLinux 1.5! ==="
+echo "=== Setup complete! Enjoy StarkyLinux 1.8! ==="

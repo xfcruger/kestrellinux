@@ -1,14 +1,11 @@
 # StarkyLinux 1.8 (x64)
 
-A lightweight, minimalist Linux distribution built from scratch using the **Linux 6.8** kernel, **BusyBox**, and **musl libc**, featuring its own fast package manager **`starky-pkg`**, interactive setup wizard **`starky-setup`**, and bare-metal/VM disk installer **`starky-install`**.
+A lightweight, minimalist Live CD Linux distribution built from scratch using the **Linux 6.8** kernel, **BusyBox**, and **musl libc**, featuring its own fast package manager **`starky-pkg`** directly connected to Alpine Linux repositories.
 
 ## Features
-* **Kernel:** Linux 6.8 (with NVMe, SATA/AHCI, USB, EXT4, VFAT, ACPI, DRM Framebuffer, Intel/Realtek Ethernet, Wi-Fi base, and VirtIO support)
+* **Kernel:** Linux 6.8 (with NVMe, SATA/AHCI, USB, EXT4, VFAT, exFAT, NTFS3, ACPI, DRM Framebuffer, Intel/Realtek Ethernet, Wi-Fi base, and VirtIO support)
 * **Userland:** Statically linked BusyBox 1.36.1 + musl libc
 * **Package Manager (`starky-pkg` 3.2 Turbo / `pkg`):** Direct access to 28,000+ packages (`main` & `community`), instant dependency lookup cache, 4-thread parallel downloads, `upgrade`, `autoremove`, and `info-remote`
-* **System Tools:**
-  * `starky-setup` — interactive first-time setup wizard (hostname, root password, scrollable timezone list, and starter pack)
-  * `starky-install` — automated UEFI (GPT) & Legacy BIOS (MBR) disk installer for SATA and NVMe drives
 * **Networking:** Automatic DHCP configuration and DNS fallback on boot across all network interfaces
 * **Bootloader:** GRUB2 (`loglevel=3`, clean ASCII boot screen)
 
@@ -27,13 +24,11 @@ chmod +x build.sh
 ./build.sh
 ```
 
-This will generate a bootable ISO image named `starkylinux_1.7-x64.iso`.
+This will generate a bootable Live CD ISO image named `starkylinux_1.8-x64.iso`.
 
 ## Quick Start Commands
 
 ```sh
-starky-setup                      # Run interactive system configuration wizard
-starky-install                    # Install StarkyLinux to SATA/NVMe drive
 starky-pkg update                 # Update package index & fast lookup cache
 starky-pkg search fastfetch       # Search available packages
 starky-pkg show fastfetch         # View package details before installing

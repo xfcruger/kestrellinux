@@ -7,8 +7,10 @@ chmod 1777 /tmp
 hostname -F /etc/hostname 2>/dev/null || true
 echo "0 0 0 0" > /proc/sys/kernel/printk
 
+# Load saved keyboard layout if configured
 [ -f /etc/keymap.bmap ] && loadkmap < /etc/keymap.bmap 2>/dev/null || true
 
+# Enable compressed ZRAM swap (50% of total RAM)
 if [ -b /dev/zram0 ]; then
     TOTAL_KB=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)
     ZRAM_BYTES=$((TOTAL_KB * 512))
@@ -33,13 +35,15 @@ ntpd -q -p pool.ntp.org >/dev/null 2>&1 &
 clear
 if ! grep -q "root=" /proc/cmdline; then
 cat << 'EOF'
-  ____  _             _          _     _                  
- / ___|| |_ __ _ _ __| | ___   _| |   (_)_ __  _   ___  __
- \___ \| __/ _` | '__| |/ / | | | |   | | '_ \| | | \ \/ /
-  ___) | || (_| | |  |   <| |_| | |___| | | | | |_| |>  < 
- |____/ \__\__,_|_|  |_|\_\\__, |_____|_|_| |_|\__,_/_/\_\
-                           |___/                          
-        Welcome to StarkyLinux LiveCD 2.0! (Minimal x86_64)
+  _  __         _            _ _     _                  
+
+ | |/ /___  ___| |_ _ __ ___| | |   (_)_ __  _   ___  __
+ | ' // _ \/ __| __| '__/ _ \ | |   | | '_ \| | | \ \/ /
+ | . \  __/\__ \ |_| | |  __/ | |___| | | | | |_| |>  < 
+ |_|\_\___||___/\__|_|  \___|_|_____|_|_| |_|\__,_/_/\_\
+                                                        
+        Welcome to KestrelLinux 2.1! (Minimal x86_64)
+        Commands: kespkg (pkg), kesinstall, poweroff, reboot
 
 EOF
 fi

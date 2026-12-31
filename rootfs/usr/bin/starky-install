@@ -1,23 +1,145 @@
 #!/bin/sh
 set -e
 
-echo "=== StarkyLinux 1.8 Disk Installer (x86_64) ==="
-echo "Available disks:"
-fdisk -l 2>/dev/null | grep "^Disk /dev/" || echo "  (none found)"
+clear
+echo "=========================================================="
+echo "      StarkyLinux 1.9 Interactive System Installer        "
+echo "=========================================================="
+echo ""
+
+# --- STEP 1: Target Disk ---
+echo "[1/6] Select Target Disk"
+fdisk -l 2>/dev/null | grep "^Disk /dev/" || echo "  (no disks found)"
 echo ""
 printf "Enter target disk (e.g. /dev/sda or /dev/nvme0n1): "
 read -r DISK
+[ ! -b "$DISK" ] && { echo "Error: Block device '$DISK' not found."; exit 1; }
+echo ""
 
-[ ! -b "$DISK" ] && { echo "Error: $DISK is not a block device."; exit 1; }
+# --- STEP 2: Keyboard Layout ---
+echo "[2/6] Keyboard Layout"
+echo "  1) us (English US - default)"
+echo "  2) ru (Russian + English, toggle with Alt+Shift / Ctrl+Shift)"
+printf "Choose keyboard layout [1/2, default: 1]: "
+read -r KEYMAP_CHOICE
+KEYMAP_MODE="us"
+[ "$KEYMAP_CHOICE" = "2" ] || [ "$KEYMAP_CHOICE" = "ru" ] && KEYMAP_MODE="ru"
+echo ""
 
-printf "WARNING: All data on $DISK will be ERASED! Continue? [y/N]: "
+# --- STEP 3: System Hostname ---
+echo "[3/6] System Hostname"
+printf "Enter hostname [default: starkylinux]: "
+read -r NEW_HOST
+[ -z "$NEW_HOST" ] && NEW_HOST="starkylinux"
+echo ""
+
+# --- STEP 4: Users & Security ---
+echo "[4/6] Users & Security"
+printf "Set password for 'root'? [y/N]: "
+read -r SET_PASS
+printf "Create a regular user with 'sudo' privileges? [y/N]: "
+read -r CREATE_USER
+NEW_USER=""
+if [ "$CREATE_USER" = "y" ] || [ "$CREATE_USER" = "Y" ]; then
+    printf "Enter new username (e.g. xfcruger): "
+    read -r NEW_USER
+fi
+printf "Require login/password prompt on boot? [y/N]: "
+read -r REQ_LOGIN
+echo ""
+
+# --- STEP 5: Full World Timezone Selection (IANA tzdata) ---
+echo "[5/6] Timezone Configuration"
+printf "Configure timezone? [Y/n]: "
+read -r SET_TZ
+TZ_NAME="UTC"
+if [ "$SET_TZ" != "n" ] && [ "$SET_TZ" != "N" ]; then
+    echo "-> Loading full world timezone database (tzdata)..."
+    [ -d /usr/share/zoneinfo/Europe ] || starky-pkg install tzdata >/dev/null 2>&1
+
+    while true; do
+        echo ""
+        echo "Available Regions / Continents:"
+        echo "  Africa   America   Antarctica   Arctic   Asia"
+        echo "  Atlantic Australia Europe       Indian   Pacific   UTC"
+        echo ""
+        printf "Enter region (e.g. Asia, Europe) or type city name to search (e.g. Yakutsk): "
+        read -r TZ_INPUT
+        [ -z "$TZ_INPUT" ] && TZ_INPUT="UTC"
+
+        if [ "$TZ_INPUT" = "UTC" ] || [ "$TZ_INPUT" = "utc" ]; then
+            TZ_NAME="UTC"
+            break
+        elif [ -f "/usr/share/zoneinfo/$TZ_INPUT" ]; then
+            TZ_NAME="$TZ_INPUT"
+            break
+        elif [ -d "/usr/share/zoneinfo/$TZ_INPUT" ]; then
+            echo ""
+            echo "Cities in $TZ_INPUT (press Space to scroll, 'q' to exit list):"
+            (cd "/usr/share/zoneinfo/$TZ_INPUT" && find . -type f | sed 's|^\./||' | sort | column 2>/dev/null || find . -type f | sed 's|^\./||' | sort) | more
+            echo ""
+            printf "Enter city from $TZ_INPUT (e.g. Yakutsk or Moscow): "
+            read -r CITY_INPUT
+            if [ -f "/usr/share/zoneinfo/$TZ_INPUT/$CITY_INPUT" ]; then
+                TZ_NAME="$TZ_INPUT/$CITY_INPUT"
+                break
+            else
+                echo "Error: '$TZ_INPUT/$CITY_INPUT' not found. Try again."
+            fi
+        else
+            MATCHES=$(cd /usr/share/zoneinfo && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$TZ_INPUT" | sort || true)
+            if [ -n "$MATCHES" ]; then
+                COUNT=$(echo "$MATCHES" | wc -l)
+                if [ "$COUNT" -eq 1 ]; then
+                    TZ_NAME="$MATCHES"
+                    echo "-> Selected: $TZ_NAME"
+                    break
+                else
+                    echo ""
+                    echo "Matching timezones:"
+                    echo "$MATCHES" | more
+                    echo ""
+                    printf "Enter exact timezone from list above (e.g. Asia/Yakutsk): "
+                    read -r EXACT_TZ
+                    if [ -f "/usr/share/zoneinfo/$EXACT_TZ" ]; then
+                        TZ_NAME="$EXACT_TZ"
+                        break
+                    fi
+                fi
+            else
+                echo "No matching region or city found for '$TZ_INPUT'. Try again."
+            fi
+        fi
+    done
+    echo "-> Timezone set to: $TZ_NAME"
+fi
+echo ""
+
+# --- STEP 6: Software Selection ---
+echo "[6/6] Software Packages"
+printf "Install starter pack (fastfetch curl nano htop git)? [Y/n]: "
+read -r INST_STARTER
+printf "Any extra packages to install (space-separated, or Enter to skip): "
+read -r EXTRA_PKGS
+echo ""
+
+# --- SUMMARY & CONFIRMATION ---
+echo "=========================================================="
+echo "  Target Disk : $DISK (ALL DATA WILL BE ERASED!)"
+echo "  Keymap      : $KEYMAP_MODE"
+echo "  Hostname    : $NEW_HOST"
+echo "  User (sudo) : ${NEW_USER:-none (root only)}"
+echo "  Timezone    : $TZ_NAME"
+echo "  Login Prompt: ${REQ_LOGIN:-no (autologin)}"
+echo "=========================================================="
+printf "Proceed with installation? [y/N]: "
 read -r CONFIRM
-[ "$CONFIRM" != "y" ] && [ "$CONFIRM" != "Y" ] && exit 0
-
+[ "$CONFIRM" != "y" ] && [ "$CONFIRM" != "Y" ] && { echo "Installation cancelled."; exit 0; }
 PART_PREFIX="$DISK"
 echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
 
-echo "-> Installing disk and bootloader tools..."
+echo ""
+echo "-> Installing disk and bootloader utilities..."
 starky-pkg install e2fsprogs sfdisk grub
 
 if [ -d /sys/firmware/efi ]; then
@@ -62,7 +184,7 @@ if [ "$BOOT_MODE" = "UEFI" ]; then
     mount "$EFI_PART" /mnt/target/boot/efi
 fi
 
-echo "-> Copying system files to disk..."
+echo "-> Copying StarkyLinux 1.9 base system..."
 mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt
 chmod 1777 /mnt/target/tmp
 
@@ -70,7 +192,7 @@ for dir in bin sbin etc lib root usr var; do
     [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
 done
 
-# Copy kernel and initrd with versioned names so grub-mkconfig detects them automatically
+# Copy kernel & initrd
 mkdir -p /mnt/media
 for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdb /dev/sdc; do
     if [ -b "$dev" ] && [ "$dev" != "$DISK" ] && [ "$dev" != "$ROOT_PART" ]; then
@@ -86,15 +208,66 @@ for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdb /dev/sdc; do
     fi
 done
 rmdir /mnt/media 2>/dev/null || true
-
 [ ! -f /mnt/target/boot/vmlinuz-6.8 ] && { echo "Error: vmlinuz not found on boot media."; exit 1; }
 
-# Generate /etc/fstab
-cat << EOF > /mnt/target/etc/fstab
-UUID=${ROOT_UUID} / ext4 rw,relatime 0 1
-EOF
+# Apply Hostname & /etc/fstab
+echo "$NEW_HOST" > /mnt/target/etc/hostname
+echo "127.0.0.1 localhost $NEW_HOST" > /mnt/target/etc/hosts
+echo "UUID=${ROOT_UUID} / ext4 rw,relatime 0 1" > /mnt/target/etc/fstab
 
-# Generate GRUB defaults
+# Apply Official IANA Timezone
+echo "$TZ_NAME" > /mnt/target/etc/timezone
+[ -f "/usr/share/zoneinfo/$TZ_NAME" ] && cp -f "/usr/share/zoneinfo/$TZ_NAME" /mnt/target/etc/localtime
+sed -i '/^export TZ=/d' /mnt/target/etc/profile 2>/dev/null || true
+echo "export TZ=\"$TZ_NAME\"" >> /mnt/target/etc/profile
+
+# Apply Login Mode
+if [ "$REQ_LOGIN" = "y" ] || [ "$REQ_LOGIN" = "Y" ] || [ -n "$NEW_USER" ]; then
+    sed -i 's|^tty1::respawn:-/bin/sh|tty1::respawn:/sbin/getty 38400 tty1|' /mnt/target/etc/inittab
+fi
+
+# Mount virtual filesystems for chroot configuration
+mount --bind /dev /mnt/target/dev
+mount --bind /proc /mnt/target/proc
+mount --bind /sys /mnt/target/sys
+cp /etc/resolv.conf /mnt/target/etc/resolv.conf
+
+# Set root password inside target system
+if [ "$SET_PASS" = "y" ] || [ "$SET_PASS" = "Y" ]; then
+    echo "-> Setting password for 'root':"
+    chroot /mnt/target /bin/passwd root
+fi
+
+# Configure Keyboard Layout
+if [ "$KEYMAP_MODE" = "ru" ]; then
+    echo "-> Installing Russian/US keymap..."
+    chroot /mnt/target /usr/bin/starky-pkg install bkeymaps
+    RU_BMAP=$(find /mnt/target/usr/share/bkeymaps -name "ru*.bmap.gz" | head -n 1)
+    [ -n "$RU_BMAP" ] && zcat "$RU_BMAP" > /mnt/target/etc/keymap.bmap
+fi
+
+# Build package list
+PKGS_TO_INSTALL="tzdata"
+[ -n "$NEW_USER" ] && PKGS_TO_INSTALL="$PKGS_TO_INSTALL sudo"
+[ "$INST_STARTER" != "n" ] && [ "$INST_STARTER" != "N" ] && PKGS_TO_INSTALL="$PKGS_TO_INSTALL fastfetch curl nano htop git"
+[ -n "$EXTRA_PKGS" ] && PKGS_TO_INSTALL="$PKGS_TO_INSTALL $EXTRA_PKGS"
+
+echo "-> Installing packages into target disk: $PKGS_TO_INSTALL"
+chroot /mnt/target /usr/bin/starky-pkg install $PKGS_TO_INSTALL
+
+# Create regular user and configure sudo
+if [ -n "$NEW_USER" ]; then
+    echo "-> Creating user '$NEW_USER' with sudo privileges:"
+    chroot /mnt/target /sbin/adduser -s /bin/sh "$NEW_USER"
+    for grp in wheel audio video input netdev; do
+        chroot /mnt/target /sbin/addgroup "$NEW_USER" "$grp" 2>/dev/null || true
+    done
+    mkdir -p /mnt/target/etc/sudoers.d
+    echo "%wheel ALL=(ALL:ALL) ALL" > /mnt/target/etc/sudoers.d/wheel
+    chmod 0440 /mnt/target/etc/sudoers.d/wheel
+fi
+
+# Configure & Install GRUB2
 mkdir -p /mnt/target/etc/default
 cat << EOF > /mnt/target/etc/default/grub
 GRUB_TIMEOUT=2
@@ -104,17 +277,12 @@ GRUB_CMDLINE_LINUX_DEFAULT="rootwait loglevel=3 console=tty1"
 GRUB_DISABLE_OS_PROBER=true
 EOF
 
-echo "-> Installing GRUB bootloader ($BOOT_MODE)..."
-mount --bind /dev /mnt/target/dev
-mount --bind /proc /mnt/target/proc
-mount --bind /sys /mnt/target/sys
-
+echo "-> Installing GRUB2 bootloader ($BOOT_MODE)..."
 if [ "$BOOT_MODE" = "UEFI" ]; then
     chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram
 else
     chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot "$DISK"
 fi
-
 chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg
 
 [ "$BOOT_MODE" = "UEFI" ] && umount /mnt/target/boot/efi
@@ -122,4 +290,8 @@ umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target
 rmdir /mnt/target 2>/dev/null || true
 sync
 
-echo "=== Installation complete! Remove Live CD and run 'reboot'. ==="
+echo ""
+echo "=========================================================="
+echo "  StarkyLinux 1.9 installed and configured successfully!  "
+echo "  Remove Live CD and type 'reboot'.                       "
+echo "=========================================================="

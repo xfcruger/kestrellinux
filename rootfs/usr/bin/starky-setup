@@ -1,6 +1,6 @@
 #!/bin/sh
 
-echo "=== Welcome to StarkyLinux 1.8 Setup Wizard! ==="
+echo "=== Welcome to StarkyLinux 1.9 Setup Wizard! ==="
 echo ""
 
 printf "[1/4] Enter new hostname (current: $(hostname)): "
@@ -52,7 +52,8 @@ TZ_EOF
     if [ -n "$TZ_NAME" ]; then
         echo "$TZ_NAME" > /etc/timezone
         export TZ="$TZ_NAME"
-        grep -q "export TZ=" /etc/profile || echo "export TZ=\"$TZ_NAME\"" >> /etc/profile
+        sed -i '/^export TZ=/d' /etc/profile 2>/dev/null || true
+        echo "export TZ=\"$TZ_NAME\"" >> /etc/profile
         echo "-> Timezone set to '$TZ_NAME'."
     fi
 fi
@@ -65,4 +66,4 @@ if [ "$INST_PACK" = "y" ] || [ "$INST_PACK" = "Y" ]; then
 fi
 
 echo ""
-echo "=== Setup complete! Enjoy StarkyLinux 1.8! ==="
+echo "=== Setup complete! Enjoy StarkyLinux 1.9! ==="

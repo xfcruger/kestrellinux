@@ -19,18 +19,28 @@ read -r CONFIRM
 PART_PREFIX="$DISK"
 echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
 
-ensure_dev_node() {
-    local DEV_PATH="$1"
-    local DEV_NAME=$(basename "$DEV_PATH")
-    blockdev --rereadpt "$DISK" 2>/dev/null || true
+wipe_disk() {
+    local TARGET_DISK="$1"
+    sfdisk --delete "$TARGET_DISK" >/dev/null 2>&1 || true
+    dd if=/dev/zero of="$TARGET_DISK" bs=512 count=2048 >/dev/null 2>&1 || true
+    local TOTAL_SECTORS=$(blockdev --getsz "$TARGET_DISK" 2>/dev/null || echo 0)
+    if [ "$TOTAL_SECTORS" -gt 2048 ]; then
+        dd if=/dev/zero of="$TARGET_DISK" bs=512 seek=$((TOTAL_SECTORS - 2048)) count=2048 >/dev/null 2>&1 || true
+    fi
+}
+
+sync_partitions() {
+    local TARGET_DISK="$1"
+    blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
     mdev -s 2>/dev/null || true
     sleep 1
-    if [ ! -b "$DEV_PATH" ] && [ -f "/sys/class/block/$DEV_NAME/dev" ]; then
-        local MAJ_MIN=$(cat "/sys/class/block/$DEV_NAME/dev")
-        local MAJ=$(echo "$MAJ_MIN" | cut -d: -f1)
-        local MIN=$(echo "$MAJ_MIN" | cut -d: -f2)
-        mknod "$DEV_PATH" b "$MAJ" "$MIN"
-    fi
+    for PART in "$@"; do
+        local PART_NAME=$(basename "$PART")
+        if [ ! -b "$PART" ] && [ -f "/sys/class/block/$PART_NAME/dev" ]; then
+            local MAJ_MIN=$(cat "/sys/class/block/$PART_NAME/dev")
+            mknod "$PART" b "${MAJ_MIN%:*}" "${MAJ_MIN#*:}"
+        fi
+    done
 }
 
 echo "-> Preparing disk and bootloader tools..."
@@ -43,35 +53,33 @@ if [ -d /sys/firmware/efi ]; then
     ROOT_PART="${PART_PREFIX}2"
     command -v mkfs.vfat >/dev/null 2>&1 || starky-pkg install dosfstools
     starky-pkg install grub grub-efi efibootmgr
+
     echo "-> Detected UEFI mode. Partitioning $DISK (GPT)..."
-    dd if=/dev/zero of="$DISK" bs=1M count=2 >/dev/null 2>&1 || true
-    printf 'label: gpt\nsize=256M, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="EFI System"\ntype=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="Linux filesystem"\n' | sfdisk --force "$DISK" >/dev/null 2>&1
-    sleep 1
-    ensure_dev_node "$EFI_PART"
-    ensure_dev_node "$ROOT_PART"
-    mkfs.vfat -F32 "$EFI_PART" >/dev/null 2>&1
-    mkfs.ext4 -F -q "$ROOT_PART"
+    wipe_disk "$DISK"
+    printf 'label: gpt\nsize=256M, type=U\ntype=L\n' | sfdisk --force "$DISK" >/dev/null 2>&1
+    sync_partitions "$EFI_PART" "$ROOT_PART"
+
+    mkfs.vfat -F 32 -n EFI "$EFI_PART" || { echo "Error: Failed to format EFI partition."; exit 1; }
+    mkfs.ext4 -F -q -L STARKY_ROOT "$ROOT_PART" || { echo "Error: Failed to format root partition."; exit 1; }
 else
     BOOT_MODE="BIOS"
     ROOT_PART="${PART_PREFIX}1"
     starky-pkg install grub grub-bios
+
     echo "-> Detected Legacy BIOS mode. Partitioning $DISK (MBR)..."
-    dd if=/dev/zero of="$DISK" bs=1M count=2 >/dev/null 2>&1 || true
+    wipe_disk "$DISK"
     printf 'label: dos\ntype=83, bootable\n' | sfdisk --force "$DISK" >/dev/null 2>&1
-    sleep 1
-    ensure_dev_node "$ROOT_PART"
-    mkfs.ext4 -F -q "$ROOT_PART"
+    sync_partitions "$ROOT_PART"
+
+    mkfs.ext4 -F -q -L STARKY_ROOT "$ROOT_PART" || { echo "Error: Failed to format root partition."; exit 1; }
 fi
 
 mkdir -p /mnt/target
-if ! mount "$ROOT_PART" /mnt/target; then
-    echo "Error: Failed to mount $ROOT_PART."
-    exit 1
-fi
+mount "$ROOT_PART" /mnt/target || { echo "Error: Failed to mount $ROOT_PART."; exit 1; }
 
 if [ "$BOOT_MODE" = "UEFI" ]; then
     mkdir -p /mnt/target/boot/efi
-    mount "$EFI_PART" /mnt/target/boot/efi
+    mount "$EFI_PART" /mnt/target/boot/efi || { echo "Error: Failed to mount EFI partition."; exit 1; }
 fi
 
 echo "-> Copying StarkyLinux 1.7 system files..."
@@ -82,7 +90,6 @@ for dir in bin sbin etc lib root usr var; do
     [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
 done
 
-# Ensure musl dynamic linker exists inside target chroot
 [ ! -e /mnt/target/lib/ld-musl-x86_64.so.1 ] && ln -sf libc.musl-x86_64.so.1 /mnt/target/lib/ld-musl-x86_64.so.1
 
 mkdir -p /mnt/bootmedia
@@ -112,9 +119,19 @@ mount --bind /proc /mnt/target/proc
 mount --bind /sys /mnt/target/sys
 
 if [ "$BOOT_MODE" = "UEFI" ]; then
-    chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --removable --no-nvram || { echo "Error: GRUB UEFI install failed."; exit 1; }
+    mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
+    mount --bind /sys/firmware/efi/efivars /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
+
+    # Install both NVRAM entry and standard fallback /EFI/BOOT/BOOTX64.EFI
+    chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+        /usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --recheck || { echo "Error: GRUB UEFI NVRAM install failed."; exit 1; }
+    chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+        /usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --recheck || { echo "Error: GRUB UEFI removable install failed."; exit 1; }
+
+    umount /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
 else
-    chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/grub-install --target=i386-pc --boot-directory=/boot --force "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
+    chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+        /usr/sbin/grub-install --target=i386-pc --boot-directory=/boot --recheck "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
 fi
 
 cat << EOF > /mnt/target/boot/grub/grub.cfg
@@ -129,5 +146,6 @@ EOF
 [ "$BOOT_MODE" = "UEFI" ] && umount /mnt/target/boot/efi
 umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target
 rmdir /mnt/target 2>/dev/null || true
+sync
 
 echo "=== StarkyLinux 1.7 installed successfully! Unplug USB/CD and type 'reboot'. ==="

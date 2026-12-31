@@ -31,6 +31,7 @@ wipe_disk() {
 
 sync_partitions() {
     local TARGET_DISK="$1"
+    shift
     blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
     mdev -s 2>/dev/null || true
     sleep 1
@@ -57,7 +58,7 @@ if [ -d /sys/firmware/efi ]; then
     echo "-> Detected UEFI mode. Partitioning $DISK (GPT)..."
     wipe_disk "$DISK"
     printf 'label: gpt\nsize=256M, type=U\ntype=L\n' | sfdisk --force "$DISK" >/dev/null 2>&1
-    sync_partitions "$EFI_PART" "$ROOT_PART"
+    sync_partitions "$DISK" "$EFI_PART" "$ROOT_PART"
 
     mkfs.vfat -F 32 -n EFI "$EFI_PART" || { echo "Error: Failed to format EFI partition."; exit 1; }
     mkfs.ext4 -F -q -L STARKY_ROOT "$ROOT_PART" || { echo "Error: Failed to format root partition."; exit 1; }
@@ -69,7 +70,7 @@ else
     echo "-> Detected Legacy BIOS mode. Partitioning $DISK (MBR)..."
     wipe_disk "$DISK"
     printf 'label: dos\ntype=83, bootable\n' | sfdisk --force "$DISK" >/dev/null 2>&1
-    sync_partitions "$ROOT_PART"
+    sync_partitions "$DISK" "$ROOT_PART"
 
     mkfs.ext4 -F -q -L STARKY_ROOT "$ROOT_PART" || { echo "Error: Failed to format root partition."; exit 1; }
 fi
@@ -119,16 +120,15 @@ mount --bind /proc /mnt/target/proc
 mount --bind /sys /mnt/target/sys
 
 if [ "$BOOT_MODE" = "UEFI" ]; then
-    mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
-    mount --bind /sys/firmware/efi/efivars /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
+    if mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null; then
+        mount --bind /sys/firmware/efi/efivars /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
+        chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+            /usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --recheck || true
+        umount /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
+    fi
 
-    # Install both NVRAM entry and standard fallback /EFI/BOOT/BOOTX64.EFI
     chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-        /usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --recheck || { echo "Error: GRUB UEFI NVRAM install failed."; exit 1; }
-    chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-        /usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --recheck || { echo "Error: GRUB UEFI removable install failed."; exit 1; }
-
-    umount /mnt/target/sys/firmware/efi/efivars 2>/dev/null || true
+        /usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram --recheck || { echo "Error: GRUB UEFI install failed."; exit 1; }
 else
     chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin \
         /usr/sbin/grub-install --target=i386-pc --boot-directory=/boot --recheck "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }

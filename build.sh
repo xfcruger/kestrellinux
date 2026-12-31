@@ -129,7 +129,6 @@ rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN*
 echo "=== [5/6] Configuring rootfs, starky-pkg, and tools ==="
 cp -r "${ROOT_DIR}/rootfs/"* "${INITRAMFS_DIR}/"
 chmod 1777 "${INITRAMFS_DIR}/tmp"
-chmod 600 "${INITRAMFS_DIR}/etc/shadow"
 chmod +x "${INITRAMFS_DIR}/init"
 chmod +x "${INITRAMFS_DIR}/usr/bin/starky-pkg"
 chmod +x "${INITRAMFS_DIR}/usr/bin/starky-setup"

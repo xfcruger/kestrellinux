@@ -141,7 +141,7 @@ find . -print0 | cpio --null -ov --format=newc 2>/dev/null | xz -9 --check=crc32
 
 echo "=== [6/6] Configuring GRUB and creating ISO ==="
 cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
-set timeout=2
+set timeout=3
 set default=0
 
 menuentry "StarkyLinux 1.8 (x86_64)" {

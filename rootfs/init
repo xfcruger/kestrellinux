@@ -4,35 +4,22 @@ mount -t proc none /proc 2>/dev/null || true
 mount -t sysfs none /sys 2>/dev/null || true
 mount -t devtmpfs none /dev 2>/dev/null || true
 
-mkdir -p /tmp /root /var/run
-chmod 1777 /tmp
-
-echo "0 0 0 0" > /proc/sys/kernel/printk
-
-echo "127.0.0.1 localhost $(hostname)" > /etc/hosts
-printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf
-
-ifconfig lo 127.0.0.1 up 2>/dev/null
-for iface in /sys/class/net/*; do
-    dev=$(basename "$iface")
-    if [ "$dev" != "lo" ]; then
-        ifconfig "$dev" up 2>/dev/null
-        udhcpc -i "$dev" -t 3 -b -q >/dev/null 2>&1 &
-    fi
-done
-
-ntpd -q -p pool.ntp.org >/dev/null 2>&1 &
-
-clear
-cat << 'EOF'
-  ____  _             _          _     _                  
- / ___|| |_ __ _ _ __| | ___   _| |   (_)_ __  _   ___  __
- \___ \| __/ _` | '__| |/ / | | | |   | | '_ \| | | \ \/ /
-  ___) | || (_| | |  |   <| |_| | |___| | | | | |_| |>  < 
- |____/ \__\__,_|_|  |_|\_\\__, |_____|_|_| |_|\__,_/_/\_\
-                           |___/                          
-        Welcome to StarkyLinux 1.8! (Minimal x86_64)
-
-EOF
+ROOT_SPEC=$(sed -n 's/.*root=\([^ ]*\).*/\1/p' /proc/cmdline)
+if [ -n "$ROOT_SPEC" ]; then
+    mkdir -p /sysroot
+    TRIES=0
+    while [ "$TRIES" -lt 25 ]; do
+        mdev -s 2>/dev/null || true
+        REAL_DEV=$(findfs "$ROOT_SPEC" 2>/dev/null || true)
+        if [ -n "$REAL_DEV" ] && mount -o rw "$REAL_DEV" /sysroot 2>/dev/null; then
+            mount --move /proc /sysroot/proc
+            mount --move /sys /sysroot/sys
+            mount --move /dev /sysroot/dev
+            exec switch_root /sysroot /sbin/init
+        fi
+        sleep 0.5
+        TRIES=$((TRIES + 1))
+    done
+fi
 
 exec /sbin/init

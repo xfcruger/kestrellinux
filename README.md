@@ -1,4 +1,4 @@
-# StarkyLinux 1.7 (x64)
+# StarkyLinux 1.8 (x64)
 
 A lightweight, minimalist Linux distribution built from scratch using the **Linux 6.8** kernel, **BusyBox**, and **musl libc**, featuring its own fast package manager **`starky-pkg`**, interactive setup wizard **`starky-setup`**, and bare-metal/VM disk installer **`starky-install`**.
 

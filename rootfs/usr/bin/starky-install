@@ -1,14 +1,21 @@
 #!/bin/sh
 set -e
 
+read_secret() {
+    stty -echo 2>/dev/null || true
+    read -r "$1"
+    stty echo 2>/dev/null || true
+    echo ""
+}
+
 clear
 echo "=========================================================="
-echo "            StarkyLinux 2.0 System Installer              "
+echo "          StarkyLinux 2.0 Interactive Installer           "
 echo "=========================================================="
 echo ""
 
 # --- STEP 1: Target Disk ---
-echo "[1/6] Select Target Disk"
+echo "[1/7] Select Target Disk"
 fdisk -l 2>/dev/null | grep "^Disk /dev/" || echo "  (no disks found)"
 echo ""
 printf "Enter target disk (e.g. /dev/sda or /dev/nvme0n1): "
@@ -17,129 +24,177 @@ read -r DISK
 echo ""
 
 # --- STEP 2: Keyboard Layout ---
-echo "[2/6] Keyboard Layout"
+echo "[2/7] Keyboard Layout"
 echo "  1) us (English US - default)"
 echo "  2) ru (Russian + English, toggle with Alt+Shift / Ctrl+Shift)"
-printf "Choose keyboard layout [1/2, default: 1]: "
+printf "Choose layout [1/2, default: 1]: "
 read -r KEYMAP_CHOICE
 KEYMAP_MODE="us"
 [ "$KEYMAP_CHOICE" = "2" ] || [ "$KEYMAP_CHOICE" = "ru" ] && KEYMAP_MODE="ru"
 echo ""
 
 # --- STEP 3: System Hostname ---
-echo "[3/6] System Hostname"
+echo "[3/7] System Hostname"
 printf "Enter hostname [default: starkylinux]: "
 read -r NEW_HOST
 [ -z "$NEW_HOST" ] && NEW_HOST="starkylinux"
 echo ""
 
-# --- STEP 4: Users & Security ---
-echo "[4/6] Users & Security"
+# --- STEP 4: Users & Passwords (Asked upfront!) ---
+echo "[4/7] Users & Passwords"
+ROOT_PASS=""
 printf "Set password for 'root'? [y/N]: "
 read -r SET_PASS
+if [ "$SET_PASS" = "y" ] || [ "$SET_PASS" = "Y" ]; then
+    while true; do
+        printf "  New password for root: "
+        read_secret P1
+        printf "  Retype password for root: "
+        read_secret P2
+        if [ -n "$P1" ] && [ "$P1" = "$P2" ]; then
+            ROOT_PASS="$P1"
+            break
+        fi
+        echo "  Passwords do not match or empty. Try again."
+    done
+fi
+
+NEW_USER=""
+USER_PASS=""
 printf "Create a regular user with 'sudo' privileges? [y/N]: "
 read -r CREATE_USER
-NEW_USER=""
 if [ "$CREATE_USER" = "y" ] || [ "$CREATE_USER" = "Y" ]; then
-    printf "Enter new username (e.g. xfcruger): "
+    printf "  Enter username (e.g. xfcruger): "
     read -r NEW_USER
+    if [ -n "$NEW_USER" ]; then
+        while true; do
+            printf "  New password for %s: " "$NEW_USER"
+            read_secret UP1
+            printf "  Retype password for %s: " "$NEW_USER"
+            read_secret UP2
+            if [ -n "$UP1" ] && [ "$UP1" = "$UP2" ]; then
+                USER_PASS="$UP1"
+                break
+            fi
+            echo "  Passwords do not match or empty. Try again."
+        done
+    fi
 fi
-printf "Require login/password prompt on boot? [y/N]: "
+
+printf "Require login prompt on boot? [y/N]: "
 read -r REQ_LOGIN
 echo ""
+# --- STEP 5: Arch-style Numbered World Timezone Selector ---
+echo "[5/7] Timezone Configuration"
+echo "-> Loading world timezone database (tzdata)..."
+[ -d /usr/share/zoneinfo/Europe ] || starky-pkg install tzdata >/dev/null 2>&1
 
-# --- STEP 5: Full World Timezone Selection (IANA tzdata) ---
-echo "[5/6] Timezone Configuration"
-printf "Configure timezone? [Y/n]: "
-read -r SET_TZ
 TZ_NAME="UTC"
-if [ "$SET_TZ" != "n" ] && [ "$SET_TZ" != "N" ]; then
-    echo "-> Loading full world timezone database (tzdata)..."
-    [ -d /usr/share/zoneinfo/Europe ] || starky-pkg install tzdata >/dev/null 2>&1
+while true; do
+    echo ""
+    echo "Select Continent / Region:"
+    echo "   1) Africa       5) Asia          9) Indian"
+    echo "   2) America      6) Atlantic     10) Pacific"
+    echo "   3) Antarctica   7) Australia    11) UTC"
+    echo "   4) Arctic       8) Europe"
+    echo ""
+    printf "Enter number [1-11] or search city name (e.g. Yakutsk): "
+    read -r REG_IN
+    [ -z "$REG_IN" ] && REG_IN="11"
 
-    while true; do
-        echo ""
-        echo "Available Regions / Continents:"
-        echo "  Africa   America   Antarctica   Arctic   Asia"
-        echo "  Atlantic Australia Europe       Indian   Pacific   UTC"
-        echo ""
-        printf "Enter region (e.g. Asia, Europe) or type city name to search (e.g. Yakutsk): "
-        read -r TZ_INPUT
-        [ -z "$TZ_INPUT" ] && TZ_INPUT="UTC"
+    REGION=""
+    case "$REG_IN" in
+        1) REGION="Africa" ;;
+        2) REGION="America" ;;
+        3) REGION="Antarctica" ;;
+        4) REGION="Arctic" ;;
+        5) REGION="Asia" ;;
+        6) REGION="Atlantic" ;;
+        7) REGION="Australia" ;;
+        8) REGION="Europe" ;;
+        9) REGION="Indian" ;;
+        10) REGION="Pacific" ;;
+        11|UTC|utc) TZ_NAME="UTC"; break ;;
+    esac
 
-        if [ "$TZ_INPUT" = "UTC" ] || [ "$TZ_INPUT" = "utc" ]; then
-            TZ_NAME="UTC"
+    if [ -n "$REGION" ] && [ -d "/usr/share/zoneinfo/$REGION" ]; then
+        CITIES=$(cd "/usr/share/zoneinfo/$REGION" && find . -type f | sed 's|^\./||' | sort)
+        echo ""
+        echo "Cities in $REGION (Space = next page, 'q' = finish scrolling):"
+        echo "$CITIES" | awk '{printf "%3d) %-24s", NR, $0; if (NR % 3 == 0) print "" } END { if (NR % 3 != 0) print "" }' | more
+        echo ""
+        printf "Enter city number or name from %s: " "$REGION"
+        read -r CITY_IN
+        if echo "$CITY_IN" | grep -qE '^[0-9]+$'; then
+            PICKED=$(echo "$CITIES" | sed -n "${CITY_IN}p")
+            if [ -n "$PICKED" ] && [ -f "/usr/share/zoneinfo/$REGION/$PICKED" ]; then
+                TZ_NAME="$REGION/$PICKED"
+                break
+            fi
+        elif [ -f "/usr/share/zoneinfo/$REGION/$CITY_IN" ]; then
+            TZ_NAME="$REGION/$CITY_IN"
             break
-        elif [ -f "/usr/share/zoneinfo/$TZ_INPUT" ]; then
-            TZ_NAME="$TZ_INPUT"
-            break
-        elif [ -d "/usr/share/zoneinfo/$TZ_INPUT" ]; then
-            echo ""
-            echo "Cities in $TZ_INPUT (press Space to scroll, 'q' to exit list):"
-            (cd "/usr/share/zoneinfo/$TZ_INPUT" && find . -type f | sed 's|^\./||' | sort | column 2>/dev/null || find . -type f | sed 's|^\./||' | sort) | more
-            echo ""
-            printf "Enter city from $TZ_INPUT (e.g. Yakutsk or Moscow): "
-            read -r CITY_INPUT
-            if [ -f "/usr/share/zoneinfo/$TZ_INPUT/$CITY_INPUT" ]; then
-                TZ_NAME="$TZ_INPUT/$CITY_INPUT"
+        fi
+        echo "Invalid selection. Try again."
+    else
+        MATCHES=$(cd /usr/share/zoneinfo && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$REG_IN" | sort || true)
+        if [ -n "$MATCHES" ]; then
+            COUNT=$(echo "$MATCHES" | wc -l)
+            if [ "$COUNT" -eq 1 ]; then
+                TZ_NAME="$MATCHES"
                 break
             else
-                echo "Error: '$TZ_INPUT/$CITY_INPUT' not found. Try again."
+                echo ""
+                echo "Matching timezones:"
+                echo "$MATCHES" | awk '{printf "%3d) %s\n", NR, $0}' | more
+                printf "Enter number [1-%d]: " "$COUNT"
+                read -r M_NUM
+                PICKED=$(echo "$MATCHES" | sed -n "${M_NUM}p")
+                if [ -n "$PICKED" ] && [ -f "/usr/share/zoneinfo/$PICKED" ]; then
+                    TZ_NAME="$PICKED"
+                    break
+                fi
             fi
         else
-            MATCHES=$(cd /usr/share/zoneinfo && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$TZ_INPUT" | sort || true)
-            if [ -n "$MATCHES" ]; then
-                COUNT=$(echo "$MATCHES" | wc -l)
-                if [ "$COUNT" -eq 1 ]; then
-                    TZ_NAME="$MATCHES"
-                    echo "-> Selected: $TZ_NAME"
-                    break
-                else
-                    echo ""
-                    echo "Matching timezones:"
-                    echo "$MATCHES" | more
-                    echo ""
-                    printf "Enter exact timezone from list above (e.g. Asia/Yakutsk): "
-                    read -r EXACT_TZ
-                    if [ -f "/usr/share/zoneinfo/$EXACT_TZ" ]; then
-                        TZ_NAME="$EXACT_TZ"
-                        break
-                    fi
-                fi
-            else
-                echo "No matching region or city found for '$TZ_INPUT'. Try again."
-            fi
+            echo "No region or city found for '$REG_IN'. Try again."
         fi
-    done
-    echo "-> Timezone set to: $TZ_NAME"
-fi
+    fi
+done
+echo "-> Selected Timezone: $TZ_NAME"
 echo ""
 
-# --- STEP 6: Software Selection ---
-echo "[6/6] Software Packages"
-printf "Install starter pack (fastfetch curl nano htop git)? [Y/n]: "
-read -r INST_STARTER
-printf "Any extra packages to install (space-separated, or Enter to skip): "
+# --- STEP 6: Software Bundle & Swap ---
+echo "[6/7] Software Profile & Swap"
+echo "  1) Standard (fastfetch, curl, nano, htop, git - default)"
+echo "  2) Developer (Standard + gcc, make, musl-dev, python3)"
+echo "  3) Minimal (Base system + tzdata only)"
+printf "Choose profile [1-3, default: 1]: "
+read -r PROF_CHOICE
+printf "Extra packages to install (space-separated, or Enter to skip): "
 read -r EXTRA_PKGS
+printf "Create a 1GB /swapfile on disk (in addition to ZRAM)? [y/N]: "
+read -r MAKE_SWAP
 echo ""
 
-# --- SUMMARY & CONFIRMATION ---
+# --- STEP 7: Summary ---
 echo "=========================================================="
 echo "  Target Disk : $DISK (ALL DATA WILL BE ERASED!)"
 echo "  Keymap      : $KEYMAP_MODE"
 echo "  Hostname    : $NEW_HOST"
-echo "  User (sudo) : ${NEW_USER:-none (root only)}"
+echo "  Root Pass   : $([ -n "$ROOT_PASS" ] && echo "configured" || echo "none")"
+echo "  User (sudo) : ${NEW_USER:-none}"
 echo "  Timezone    : $TZ_NAME"
-echo "  Login Prompt: ${REQ_LOGIN:-no (autologin)}"
+echo "  Profile     : ${PROF_CHOICE:-1}"
+echo "  Swapfile    : ${MAKE_SWAP:-no}"
 echo "=========================================================="
-printf "Proceed with installation? [y/N]: "
+printf "Start automated installation now? [y/N]: "
 read -r CONFIRM
 [ "$CONFIRM" != "y" ] && [ "$CONFIRM" != "Y" ] && { echo "Installation cancelled."; exit 0; }
 PART_PREFIX="$DISK"
 echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
 
 echo ""
-echo "-> Installing disk and bootloader utilities..."
+echo "-> [1/5] Installing disk and bootloader tools..."
 starky-pkg install e2fsprogs sfdisk grub
 
 if [ -d /sys/firmware/efi ]; then
@@ -148,7 +203,7 @@ if [ -d /sys/firmware/efi ]; then
     ROOT_PART="${PART_PREFIX}2"
     starky-pkg install dosfstools grub-efi efibootmgr
 
-    echo "-> Partitioning $DISK (GPT / UEFI)..."
+    echo "-> [2/5] Partitioning $DISK (GPT / UEFI)..."
     sfdisk --delete "$DISK" >/dev/null 2>&1 || true
     printf 'label: gpt\nsize=256M, type=U\ntype=L\n' | sfdisk --force "$DISK" >/dev/null 2>&1
     blockdev --rereadpt "$DISK" 2>/dev/null || true
@@ -162,7 +217,7 @@ else
     ROOT_PART="${PART_PREFIX}1"
     starky-pkg install grub-bios
 
-    echo "-> Partitioning $DISK (MBR / Legacy BIOS)..."
+    echo "-> [2/5] Partitioning $DISK (MBR / Legacy BIOS)..."
     sfdisk --delete "$DISK" >/dev/null 2>&1 || true
     printf 'label: dos\ntype=83, bootable\n' | sfdisk --force "$DISK" >/dev/null 2>&1
     blockdev --rereadpt "$DISK" 2>/dev/null || true
@@ -174,23 +229,23 @@ fi
 
 ROOT_UUID=$(blkid "$ROOT_PART" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
 [ -z "$ROOT_UUID" ] && { echo "Error: Could not read UUID of $ROOT_PART."; exit 1; }
-echo "-> Root partition UUID: $ROOT_UUID"
 
 mkdir -p /mnt/target
 mount "$ROOT_PART" /mnt/target
-
 if [ "$BOOT_MODE" = "UEFI" ]; then
     mkdir -p /mnt/target/boot/efi
     mount "$EFI_PART" /mnt/target/boot/efi
 fi
 
-echo "-> Copying StarkyLinux 2.0 base system..."
-mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt
+echo "-> [3/5] Copying StarkyLinux 2.0 base system..."
+mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home
 chmod 1777 /mnt/target/tmp
 
 for dir in bin sbin etc lib root usr var; do
     [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
 done
+# Remove installer from target disk (keep only on Live CD)
+rm -f /mnt/target/usr/bin/starky-install
 
 # Copy kernel & initrd
 mkdir -p /mnt/media
@@ -210,59 +265,60 @@ done
 rmdir /mnt/media 2>/dev/null || true
 [ ! -f /mnt/target/boot/vmlinuz-6.8 ] && { echo "Error: vmlinuz not found on boot media."; exit 1; }
 
-# Apply Hostname & /etc/fstab
+# Apply Hostname, fstab, Timezone & Login Mode
 echo "$NEW_HOST" > /mnt/target/etc/hostname
 echo "127.0.0.1 localhost $NEW_HOST" > /mnt/target/etc/hosts
 echo "UUID=${ROOT_UUID} / ext4 rw,relatime 0 1" > /mnt/target/etc/fstab
 
-# Apply Official IANA Timezone
+if [ "$MAKE_SWAP" = "y" ] || [ "$MAKE_SWAP" = "Y" ]; then
+    echo "-> Creating 1GB swapfile..."
+    dd if=/dev/zero of=/mnt/target/swapfile bs=1M count=1024 status=none
+    chmod 600 /mnt/target/swapfile
+    mkswap /mnt/target/swapfile >/dev/null
+    echo "/swapfile none swap sw 0 0" >> /mnt/target/etc/fstab
+fi
+
 echo "$TZ_NAME" > /mnt/target/etc/timezone
 [ -f "/usr/share/zoneinfo/$TZ_NAME" ] && cp -f "/usr/share/zoneinfo/$TZ_NAME" /mnt/target/etc/localtime
 sed -i '/^export TZ=/d' /mnt/target/etc/profile 2>/dev/null || true
 echo "export TZ=\"$TZ_NAME\"" >> /mnt/target/etc/profile
 
-# Apply Login Mode (force login prompt if a regular user is created)
 if [ "$REQ_LOGIN" = "y" ] || [ "$REQ_LOGIN" = "Y" ] || [ -n "$NEW_USER" ]; then
     sed -i 's|^tty1::respawn:-/bin/sh|tty1::respawn:/sbin/getty 38400 tty1|' /mnt/target/etc/inittab
 fi
 
-# Mount virtual filesystems for chroot configuration
+echo "-> [4/5] Configuring accounts, keymap, and packages..."
 mount --bind /dev /mnt/target/dev
 mount --bind /proc /mnt/target/proc
 mount --bind /sys /mnt/target/sys
 cp /etc/resolv.conf /mnt/target/etc/resolv.conf
 
-# Ensure /etc/shadow and /home exist in target system
 [ ! -f /mnt/target/etc/shadow ] && echo "root::0:0:99999:7:::" > /mnt/target/etc/shadow && chmod 600 /mnt/target/etc/shadow
-mkdir -p /mnt/target/home
 
-# Set root password inside target system
-if [ "$SET_PASS" = "y" ] || [ "$SET_PASS" = "Y" ]; then
-    echo "-> Setting password for 'root':"
-    chroot /mnt/target /usr/bin/passwd root
+if [ -n "$ROOT_PASS" ]; then
+    echo "root:${ROOT_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
 fi
 
-# Configure Keyboard Layout
 if [ "$KEYMAP_MODE" = "ru" ]; then
-    echo "-> Installing Russian/US keymap..."
-    chroot /mnt/target /usr/bin/starky-pkg install bkeymaps
+    chroot /mnt/target /usr/bin/starky-pkg install bkeymaps >/dev/null
     RU_BMAP=$(find /mnt/target/usr/share/bkeymaps -name "ru*.bmap.gz" | head -n 1)
     [ -n "$RU_BMAP" ] && zcat "$RU_BMAP" > /mnt/target/etc/keymap.bmap
 fi
 
-# Build package list
 PKGS_TO_INSTALL="tzdata"
 [ -n "$NEW_USER" ] && PKGS_TO_INSTALL="$PKGS_TO_INSTALL sudo"
-[ "$INST_STARTER" != "n" ] && [ "$INST_STARTER" != "N" ] && PKGS_TO_INSTALL="$PKGS_TO_INSTALL fastfetch curl nano htop git"
+case "$PROF_CHOICE" in
+    2) PKGS_TO_INSTALL="$PKGS_TO_INSTALL fastfetch curl nano htop git gcc make musl-dev python3" ;;
+    3) ;;
+    *) PKGS_TO_INSTALL="$PKGS_TO_INSTALL fastfetch curl nano htop git" ;;
+esac
 [ -n "$EXTRA_PKGS" ] && PKGS_TO_INSTALL="$PKGS_TO_INSTALL $EXTRA_PKGS"
 
-echo "-> Installing packages into target disk: $PKGS_TO_INSTALL"
 chroot /mnt/target /usr/bin/starky-pkg install $PKGS_TO_INSTALL
 
-# Create regular user and configure sudo
 if [ -n "$NEW_USER" ]; then
-    echo "-> Creating user '$NEW_USER' with sudo privileges:"
-    chroot /mnt/target /usr/sbin/adduser -s /bin/sh "$NEW_USER"
+    chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER"
+    [ -n "$USER_PASS" ] && echo "${NEW_USER}:${USER_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
     for grp in wheel audio video input netdev; do
         chroot /mnt/target /usr/sbin/addgroup "$NEW_USER" "$grp" 2>/dev/null || true
     done
@@ -271,7 +327,7 @@ if [ -n "$NEW_USER" ]; then
     chmod 0440 /mnt/target/etc/sudoers.d/wheel
 fi
 
-# Configure & Install GRUB2
+echo "-> [5/5] Installing GRUB2 bootloader ($BOOT_MODE)..."
 mkdir -p /mnt/target/etc/default
 cat << EOF > /mnt/target/etc/default/grub
 GRUB_TIMEOUT=2
@@ -281,7 +337,6 @@ GRUB_CMDLINE_LINUX_DEFAULT="rootwait loglevel=3 console=tty1"
 GRUB_DISABLE_OS_PROBER=true
 EOF
 
-echo "-> Installing GRUB2 bootloader ($BOOT_MODE)..."
 if [ "$BOOT_MODE" = "UEFI" ]; then
     chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram
 else

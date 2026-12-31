@@ -1,6 +1,6 @@
 #!/bin/sh
 
-echo "=== StarkyLinux 1.6 Disk Installer (x86_64) ==="
+echo "=== StarkyLinux 1.7 Disk Installer (x86_64) ==="
 echo "Available disks:"
 fdisk -l 2>/dev/null | grep "^Disk /dev/" || echo "  (none found - check VM/PC disk controller)"
 echo ""
@@ -70,18 +70,20 @@ if ! mount "$ROOT_PART" /mnt/target; then
 fi
 
 if [ "$BOOT_MODE" = "UEFI" ]; then
-    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --removable --no-nvram || { echo "Error: GRUB UEFI install failed."; exit 1; }
-else
-    chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot --force "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
+    mkdir -p /mnt/target/boot/efi
+    mount "$EFI_PART" /mnt/target/boot/efi
 fi
 
-echo "-> Copying StarkyLinux 1.6 system files..."
+echo "-> Copying StarkyLinux 1.7 system files..."
 mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run
 chmod 1777 /mnt/target/tmp
 
 for dir in bin sbin etc lib root usr var; do
     [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
 done
+
+# Ensure musl dynamic linker exists inside target chroot
+[ ! -e /mnt/target/lib/ld-musl-x86_64.so.1 ] && ln -sf libc.musl-x86_64.so.1 /mnt/target/lib/ld-musl-x86_64.so.1
 
 mkdir -p /mnt/bootmedia
 for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdd1 /dev/sdb /dev/sdc; do
@@ -110,9 +112,9 @@ mount --bind /proc /mnt/target/proc
 mount --bind /sys /mnt/target/sys
 
 if [ "$BOOT_MODE" = "UEFI" ]; then
-    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --removable || { echo "Error: GRUB UEFI install failed."; exit 1; }
+    chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --bootloader-id=StarkyLinux --removable --no-nvram || { echo "Error: GRUB UEFI install failed."; exit 1; }
 else
-    chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot --force "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
+    chroot /mnt/target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/grub-install --target=i386-pc --boot-directory=/boot --force "$DISK" || { echo "Error: GRUB BIOS install failed."; exit 1; }
 fi
 
 cat << EOF > /mnt/target/boot/grub/grub.cfg
@@ -128,4 +130,4 @@ EOF
 umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target
 rmdir /mnt/target 2>/dev/null || true
 
-echo "=== StarkyLinux 1.6 installed successfully! Unplug USB/CD and type 'reboot'. ==="
+echo "=== StarkyLinux 1.7 installed successfully! Unplug USB/CD and type 'reboot'. ==="

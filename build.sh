@@ -2,7 +2,7 @@
 set -e
 
 DISTRO_NAME="starkylinux"
-VERSION="1.7"
+VERSION="1.8"
 ARCH="x64"
 ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
 
@@ -132,7 +132,6 @@ chmod 1777 "${INITRAMFS_DIR}/tmp"
 chmod 600 "${INITRAMFS_DIR}/etc/shadow"
 chmod +x "${INITRAMFS_DIR}/init"
 chmod +x "${INITRAMFS_DIR}/usr/bin/starky-pkg"
-chmod +x "${INITRAMFS_DIR}/usr/bin/starky-install"
 chmod +x "${INITRAMFS_DIR}/usr/bin/starky-setup"
 chmod +x "${INITRAMFS_DIR}/usr/share/udhcpc/default.script"
 ln -sf starky-pkg "${INITRAMFS_DIR}/usr/bin/pkg"
@@ -145,7 +144,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=2
 set default=0
 
-menuentry "StarkyLinux 1.7 (x86_64)" {
+menuentry "StarkyLinux 1.8 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

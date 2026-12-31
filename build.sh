@@ -2,7 +2,7 @@
 set -e
 
 DISTRO_NAME="starkylinux"
-VERSION="1.8"
+VERSION="1.9"
 ARCH="x64"
 ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
 
@@ -130,8 +130,10 @@ echo "=== [5/6] Configuring rootfs, starky-pkg, and tools ==="
 cp -r "${ROOT_DIR}/rootfs/"* "${INITRAMFS_DIR}/"
 chmod 1777 "${INITRAMFS_DIR}/tmp"
 chmod +x "${INITRAMFS_DIR}/init"
+chmod +x "${INITRAMFS_DIR}/etc/init.d/rcS"
 chmod +x "${INITRAMFS_DIR}/usr/bin/starky-pkg"
-chmod +x "${INITRAMFS_DIR}/usr/bin/starky-setup"
+chmod +x "${INITRAMFS_DIR}/usr/bin/starky-install"
+[ -f "${INITRAMFS_DIR}/usr/bin/starky-setup" ] && chmod +x "${INITRAMFS_DIR}/usr/bin/starky-setup"
 chmod +x "${INITRAMFS_DIR}/usr/share/udhcpc/default.script"
 ln -sf starky-pkg "${INITRAMFS_DIR}/usr/bin/pkg"
 
@@ -143,7 +145,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
 
-menuentry "StarkyLinux 1.8 (x86_64)" {
+menuentry "StarkyLinux 1.9 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

@@ -1,0 +1,125 @@
+#!/bin/sh
+set -e
+
+echo "=== StarkyLinux 1.8 Disk Installer (x86_64) ==="
+echo "Available disks:"
+fdisk -l 2>/dev/null | grep "^Disk /dev/" || echo "  (none found)"
+echo ""
+printf "Enter target disk (e.g. /dev/sda or /dev/nvme0n1): "
+read -r DISK
+
+[ ! -b "$DISK" ] && { echo "Error: $DISK is not a block device."; exit 1; }
+
+printf "WARNING: All data on $DISK will be ERASED! Continue? [y/N]: "
+read -r CONFIRM
+[ "$CONFIRM" != "y" ] && [ "$CONFIRM" != "Y" ] && exit 0
+
+PART_PREFIX="$DISK"
+echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
+
+echo "-> Installing disk and bootloader tools..."
+starky-pkg install e2fsprogs sfdisk grub
+
+if [ -d /sys/firmware/efi ]; then
+    BOOT_MODE="UEFI"
+    EFI_PART="${PART_PREFIX}1"
+    ROOT_PART="${PART_PREFIX}2"
+    starky-pkg install dosfstools grub-efi efibootmgr
+
+    echo "-> Partitioning $DISK (GPT / UEFI)..."
+    sfdisk --delete "$DISK" >/dev/null 2>&1 || true
+    printf 'label: gpt\nsize=256M, type=U\ntype=L\n' | sfdisk --force "$DISK" >/dev/null 2>&1
+    blockdev --rereadpt "$DISK" 2>/dev/null || true
+    mdev -s
+    sleep 1
+
+    mkfs.vfat -F 32 -n EFI "$EFI_PART" >/dev/null
+    mkfs.ext4 -F -q -L STARKY_ROOT "$ROOT_PART"
+else
+    BOOT_MODE="BIOS"
+    ROOT_PART="${PART_PREFIX}1"
+    starky-pkg install grub-bios
+
+    echo "-> Partitioning $DISK (MBR / Legacy BIOS)..."
+    sfdisk --delete "$DISK" >/dev/null 2>&1 || true
+    printf 'label: dos\ntype=83, bootable\n' | sfdisk --force "$DISK" >/dev/null 2>&1
+    blockdev --rereadpt "$DISK" 2>/dev/null || true
+    mdev -s
+    sleep 1
+
+    mkfs.ext4 -F -q -L STARKY_ROOT "$ROOT_PART"
+fi
+
+ROOT_UUID=$(blkid "$ROOT_PART" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
+[ -z "$ROOT_UUID" ] && { echo "Error: Could not read UUID of $ROOT_PART."; exit 1; }
+echo "-> Root partition UUID: $ROOT_UUID"
+
+mkdir -p /mnt/target
+mount "$ROOT_PART" /mnt/target
+
+if [ "$BOOT_MODE" = "UEFI" ]; then
+    mkdir -p /mnt/target/boot/efi
+    mount "$EFI_PART" /mnt/target/boot/efi
+fi
+
+echo "-> Copying system files to disk..."
+mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt
+chmod 1777 /mnt/target/tmp
+
+for dir in bin sbin etc lib root usr var; do
+    [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
+done
+
+# Copy kernel and initrd with versioned names so grub-mkconfig detects them automatically
+mkdir -p /mnt/media
+for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdb /dev/sdc; do
+    if [ -b "$dev" ] && [ "$dev" != "$DISK" ] && [ "$dev" != "$ROOT_PART" ]; then
+        if mount -o ro "$dev" /mnt/media 2>/dev/null; then
+            if [ -f /mnt/media/boot/vmlinuz ]; then
+                cp /mnt/media/boot/vmlinuz /mnt/target/boot/vmlinuz-6.8
+                cp /mnt/media/boot/initrd.img /mnt/target/boot/initramfs-6.8.img
+                umount /mnt/media
+                break
+            fi
+            umount /mnt/media
+        fi
+    fi
+done
+rmdir /mnt/media 2>/dev/null || true
+
+[ ! -f /mnt/target/boot/vmlinuz-6.8 ] && { echo "Error: vmlinuz not found on boot media."; exit 1; }
+
+# Generate /etc/fstab
+cat << EOF > /mnt/target/etc/fstab
+UUID=${ROOT_UUID} / ext4 rw,relatime 0 1
+EOF
+
+# Generate GRUB defaults
+mkdir -p /mnt/target/etc/default
+cat << EOF > /mnt/target/etc/default/grub
+GRUB_TIMEOUT=2
+GRUB_DISTRIBUTOR="StarkyLinux"
+GRUB_DEFAULT=0
+GRUB_CMDLINE_LINUX_DEFAULT="rootwait loglevel=3 console=tty1"
+GRUB_DISABLE_OS_PROBER=true
+EOF
+
+echo "-> Installing GRUB bootloader ($BOOT_MODE)..."
+mount --bind /dev /mnt/target/dev
+mount --bind /proc /mnt/target/proc
+mount --bind /sys /mnt/target/sys
+
+if [ "$BOOT_MODE" = "UEFI" ]; then
+    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram
+else
+    chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot "$DISK"
+fi
+
+chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg
+
+[ "$BOOT_MODE" = "UEFI" ] && umount /mnt/target/boot/efi
+umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target
+rmdir /mnt/target 2>/dev/null || true
+sync
+
+echo "=== Installation complete! Remove Live CD and run 'reboot'. ==="

@@ -3,8 +3,8 @@ set -e
 
 DISTRO_NAME="starkylinux"
 VERSION="2.0"
-ARCH="x64"
-ISO_NAME="${DISTRO_NAME}_${VERSION}-${ARCH}.iso"
+ARCH="x86_64"
+ISO_NAME="${DISTRO_NAME}-${VERSION}-${ARCH}.iso"
 
 KERNEL_VER="6.8"
 BUSYBOX_VER="1.36.1"

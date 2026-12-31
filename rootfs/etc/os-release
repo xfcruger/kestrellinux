@@ -1,5 +1,5 @@
-NAME="StarkyLinux"
-VERSION="2.0"
-ID=starkylinux
-PRETTY_NAME="StarkyLinux 2.0 (x86_64)"
-HOME_URL="https://github.com/xfcruger/starkylinux"
+NAME="KestrelLinux"
+VERSION="2.1"
+ID=kestrellinux
+PRETTY_NAME="KestrelLinux 2.1 (x86_64)"
+HOME_URL="https://github.com/xfcruger/kestrellinux"

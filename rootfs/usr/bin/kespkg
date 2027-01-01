@@ -144,3 +144,219 @@ resolve_deps_list() {
         }
     '
 }
+info_remote() {
+    local TARGET="$1"
+    [ -z "$TARGET" ] && usage
+    ensure_index
+    local LINE=$(awk -F'\t' -v pkg="$TARGET" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
+    [ -z "$LINE" ] && { err "package '$TARGET' not found"; exit 1; }
+    printf "\033[1mname        :\033[0m \033[1;32m%s\033[0m\n" "$(echo "$LINE" | cut -f1)"
+    printf "\033[1mversion     :\033[0m %s\n" "$(echo "$LINE" | cut -f3)"
+    printf "\033[1mrepository  :\033[0m %s\n" "$(echo "$LINE" | cut -f2)"
+    printf "\033[1mdescription :\033[0m %s\n" "$(echo "$LINE" | cut -f5)"
+    printf "\033[1mdependencies:\033[0m %s\n" "$(resolve_deps_list "$(echo "$LINE" | cut -f4)" || echo "none")"
+}
+
+collect_tree() {
+    local TARGET="$1"
+    case "$TARGET" in ""|musl|busybox|busybox-binsh|alpine-baselayout|alpine-keys|openrc) return 0 ;; esac
+    [ -f "$DB_DIR/${TARGET}.info" ] && return 0
+    echo " $QUEUE_LIST " | grep -q " $TARGET " && return 0
+    local LINE=$(awk -F'\t' -v pkg="$TARGET" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
+    [ -z "$LINE" ] && return 0
+    for d in $(resolve_deps_list "$(echo "$LINE" | cut -f4)"); do collect_tree "$d"; done
+    QUEUE_LIST="$QUEUE_LIST $TARGET"
+}
+
+parallel_prefetch() {
+    local LIST="$1" TOTAL="$2" DONE=0 JOBS=0
+    for pkg in $LIST; do
+        local LINE=$(awk -F'\t' -v p="$pkg" '$1 == p { print $0; exit }' "${INDEX_DIR}/META.map")
+        [ -z "$LINE" ] && continue
+        local REPO=$(echo "$LINE" | cut -f2) VER=$(echo "$LINE" | cut -f3)
+        local APK_FILE="${pkg}-${VER}.apk"
+        if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
+            fetch_file "${CACHE_DIR}/${APK_FILE}" "${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/${APK_FILE}" &
+            JOBS=$((JOBS + 1))
+            if [ "$JOBS" -ge 4 ]; then
+                wait; DONE=$((DONE + JOBS)); JOBS=0
+                draw_bar "$DONE" "$TOTAL" "downloading" "$pkg"
+            fi
+        else
+            DONE=$((DONE + 1))
+            draw_bar "$DONE" "$TOTAL" "cached" "$pkg"
+        fi
+    done
+    if [ "$JOBS" -gt 0 ]; then
+        wait; DONE=$((DONE + JOBS))
+        draw_bar "$DONE" "$TOTAL" "downloading" "done"
+    fi
+    echo ""
+}
+
+install_one() {
+    local TARGET="$1" IS_DEP="$2" FORCE="$3"
+    case "$TARGET" in musl|busybox|busybox-binsh|alpine-baselayout|alpine-keys|openrc) return 0 ;; esac
+    ensure_index
+
+    if [ -z "$FORCE" ] && [ -f "$DB_DIR/${TARGET}.info" ]; then
+        if [ -z "$IS_DEP" ]; then
+            sed -i 's/^MANUAL="0"/MANUAL="1"/' "$DB_DIR/${TARGET}.info"
+            ok "package '$TARGET' is already installed"
+        fi
+        return 0
+    fi
+
+    local LINE=$(awk -F'\t' -v pkg="$TARGET" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
+    [ -z "$LINE" ] && { err "package '$TARGET' not found"; return 1; }
+
+    local FOUND_REPO=$(echo "$LINE" | cut -f2) APK_VER=$(echo "$LINE" | cut -f3)
+    local RESOLVED_DEPS=$(resolve_deps_list "$(echo "$LINE" | cut -f4)") APK_DESC=$(echo "$LINE" | cut -f5)
+
+    if [ -z "$IS_DEP" ]; then
+        QUEUE_LIST=""
+        collect_tree "$TARGET"
+        local TOTAL=$(echo "$QUEUE_LIST" | wc -w)
+        msg "resolving $TARGET ($TOTAL package(s))"
+        [ "$TOTAL" -gt 1 ] && parallel_prefetch "$QUEUE_LIST" "$TOTAL"
+
+        local STEP=0
+        for item in $QUEUE_LIST; do
+            STEP=$((STEP + 1))
+            local DEP_FLAG="1"
+            [ "$item" = "$TARGET" ] && DEP_FLAG="2"
+            draw_bar "$STEP" "$TOTAL" "installing" "$item"
+            install_one "$item" "$DEP_FLAG" "$FORCE" >/dev/null
+        done
+        draw_bar "$TOTAL" "$TOTAL" "installed" "$TARGET"
+        echo ""
+        return 0
+    fi
+
+    local APK_FILE="${TARGET}-${APK_VER}.apk"
+    if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
+        fetch_file "${CACHE_DIR}/${APK_FILE}" "${MIRROR_HOST}${BASE_PATH}/${FOUND_REPO}/${ARCH}/${APK_FILE}" || {
+            rm -f "${CACHE_DIR}/${APK_FILE}"; return 1;
+        }
+    fi
+
+    local TMP_DIR=$(mktemp -d)
+    tar -xzf "${CACHE_DIR}/${APK_FILE}" -C "$TMP_DIR" 2>/dev/null || true
+    rm -f "$TMP_DIR"/.PKGINFO "$TMP_DIR"/.SIGN* "$TMP_DIR"/.pre-install "$TMP_DIR"/.post-install
+
+    local MANUAL_FLAG="1"
+    [ "$IS_DEP" = "1" ] && MANUAL_FLAG="0"
+
+    cd "$TMP_DIR"
+    find . \( -type f -o -type l \) | sed 's|^\.||' > "$DB_DIR/${TARGET}.files"
+    cat << INFO_EOF > "$DB_DIR/${TARGET}.info"
+NAME="$TARGET"
+VERSION="$APK_VER"
+REPO="$FOUND_REPO"
+MANUAL="$MANUAL_FLAG"
+DEPS="$RESOLVED_DEPS"
+DESC="$APK_DESC"
+INFO_EOF
+    cp -a ./* / 2>/dev/null || true
+    cd /
+    rm -rf "$TMP_DIR" "${CACHE_DIR}/${APK_FILE}"
+}
+
+install_many() {
+    [ $# -eq 0 ] && usage
+    for pkg in "$@"; do install_one "$pkg"; done
+}
+
+remove_pkg() {
+    local NAME="$1"
+    [ -z "$NAME" ] && usage
+    [ ! -f "$DB_DIR/${NAME}.files" ] && { err "'$NAME' is not installed"; exit 1; }
+    local TOTAL=$(wc -l < "$DB_DIR/${NAME}.files") CUR=0
+    while IFS= read -r FILE; do
+        CUR=$((CUR + 1))
+        if [ -n "$FILE" ] && [ -e "$FILE" -o -L "$FILE" ]; then
+            rm -f "$FILE"
+            rmdir -p "$(dirname "$FILE")" 2>/dev/null || true
+        fi
+        [ $((CUR % 10)) -eq 0 ] && draw_bar "$CUR" "$TOTAL" "removing" "$NAME"
+    done < "$DB_DIR/${NAME}.files"
+    rm -f "$DB_DIR/${NAME}.files" "$DB_DIR/${NAME}.info"
+    draw_bar "$TOTAL" "$TOTAL" "removed" "$NAME"
+    echo ""
+}
+
+autoremove_pkgs() {
+    msg "checking orphaned dependencies..."
+    local REMOVED_ANY=0 PASS=1
+    while [ "$PASS" -eq 1 ]; do
+        PASS=0; local NEEDED=""
+        for info in "$DB_DIR"/*.info; do [ -e "$info" ] || break; DEPS=""; . "$info"; NEEDED="$NEEDED $DEPS"; done
+        for info in "$DB_DIR"/*.info; do
+            [ -e "$info" ] || break; NAME=""; MANUAL=""; . "$info"
+            if [ "$MANUAL" = "0" ] && ! echo " $NEEDED " | grep -q " $NAME "; then
+                remove_pkg "$NAME"; REMOVED_ANY=1; PASS=1
+            fi
+        done
+    done
+    [ "$REMOVED_ANY" -eq 0 ] && ok "no orphaned dependencies"
+}
+
+upgrade_pkgs() {
+    update_repo
+    local UPDATED=0
+    for info in "$DB_DIR"/*.info; do
+        [ -e "$info" ] || { ok "no packages installed"; return; }
+        NAME=""; VERSION=""; MANUAL=""; . "$info"
+        local NEW_VER=$(awk -F'\t' -v pkg="$NAME" '$1 == pkg { print $3; exit }' "${INDEX_DIR}/META.map")
+        if [ -n "$NEW_VER" ] && [ "$NEW_VER" != "$VERSION" ]; then
+            local DEP_FLAG="0"; [ "$MANUAL" = "0" ] && DEP_FLAG="1"
+            install_one "$NAME" "$DEP_FLAG" "1"
+            UPDATED=$((UPDATED + 1))
+        fi
+    done
+    [ "$UPDATED" -eq 0 ] && ok "all packages up to date"
+}
+
+search_pkgs() {
+    ensure_index
+    awk -F'\t' -v q="$1" '
+        q == "" || tolower($1) ~ tolower(q) || tolower($4) ~ tolower(q) {
+            printf "\033[1;32m%s\033[0m \033[1m%s\033[0m \033[2m[%s]\033[0m\n    %s\n", $1, $2, $3, $4
+            found++
+        }
+        END { if (!found) print "no matching packages" }
+    ' "${INDEX_DIR}/ALL.list"
+}
+
+list_pkgs() {
+    printf "\033[1m%-22s %-14s %-10s %s\033[0m\n" "PACKAGE" "VERSION" "ORIGIN" "DESCRIPTION"
+    for info in "$DB_DIR"/*.info; do
+        [ -e "$info" ] || { printf "\033[2m(no packages installed)\033[0m\n"; return; }
+        MANUAL="1"; . "$info"
+        local TAG="manual"; [ "$MANUAL" = "0" ] && TAG="dep"
+        printf "\033[1;32m%-22s\033[0m %-14s \033[2m%-10s\033[0m %s\n" "$NAME" "$VERSION" "$TAG" "$DESC"
+    done
+}
+
+info_pkg() {
+    [ -z "$1" ] && usage
+    [ ! -f "$DB_DIR/${1}.info" ] && { err "'$1' is not installed"; exit 1; }
+    cat "$DB_DIR/${1}.info"
+}
+
+CMD="$1"
+shift || true
+
+case "$CMD" in
+    update)           update_repo ;;
+    search)           search_pkgs "$1" ;;
+    info-remote|show) info_remote "$1" ;;
+    install|add)      install_many "$@" ;;
+    upgrade)          upgrade_pkgs ;;
+    remove|del)       remove_pkg "$1" ;;
+    autoremove)       autoremove_pkgs ;;
+    list)             list_pkgs ;;
+    info)             info_pkg "$1" ;;
+    clean)            rm -rf "$CACHE_DIR"/* && ok "cache cleared" ;;
+    *)                usage ;;
+esac

@@ -1,4 +1,4 @@
-# KestrelLinux 2.4 (x86_64)
+# KestrelLinux 2.5 (x86_64)
 
 A fast, minimalist Linux distribution built from scratch using the **Linux 6.8** kernel, **BusyBox**, and **musl libc**, featuring a unified CLI suite (`kespkg`, `kesinstall`, `kessvc`, `kesweb`, `keshw`) and ergonomic shell aliases.
 
@@ -9,9 +9,9 @@ A fast, minimalist Linux distribution built from scratch using the **Linux 6.8**
   * `kespkg` (`pkg` / `install` / `remove`) — parallel package manager with dependency resolution, linear progress bars, `upgrade`, `autoremove`, and automatic `sudo` elevation
   * `kesinstall` (`setup`) — interactive 6-step UEFI (GPT) & Legacy BIOS (MBR) installer with `UUID` boot, IANA `tzdata` world timezones, custom `/swapfile`, and `sudo` user creation
   * `kessvc` (`svc`) — lightweight background service manager with boot persistence (`/etc/kessvc.enabled`)
-  * `kesweb` (`web`) — zero-dependency browser control panel on port `8080` with resource monitoring, service controls, web terminal, package installer, and built-in **File Manager** (`Upload` / `Download` / `Delete`)
+  * `kesweb` (`web`) — zero-dependency browser control panel on port `8080` with Basic Auth protection (`web auth`), persistent boot mode (`web enable`), CPU/RAM/ZRAM monitoring, service controls & live logs, web terminal, package installer, and built-in **File Manager** (`Edit` / `Upload` / `Download` / `Delete`)
   * `keshw` (`hw`) — hardware, battery, thermal, and kernel PCI driver audit tool
-* **Smart Shell & Boot:** Role-aware colored prompt, instant IP/RAM login summary, automatic ZRAM swap (50% of RAM), DHCP networking, and NTP sync
+* **Smart Shell & Boot:** Role-aware colored prompt, conditional web panel URL & IP/RAM login summary, automatic ZRAM swap (50% of RAM), DHCP networking, and NTP sync
 ## Building from Source
 
 Install the required build dependencies (Debian/Ubuntu):
@@ -27,14 +27,15 @@ chmod +x build.sh
 ./build.sh
 ```
 
-This generates the bootable ISO image `kestrellinux-2.4-x86_64.iso`.
+This generates the bootable ISO image `kestrellinux-2.5-x86_64.iso`.
 
 ## Quick Start Commands
 
 ```sh
 setup                       # Launch interactive disk & system installer (kesinstall)
 hw                          # Inspect hardware, battery & PCI drivers (keshw)
-web start                   # Start web control panel & file manager on http://<IP>:8080
+web auth admin 12345        # Enable password protection (Basic Auth) for web panel
+web enable                  # Start web control panel & enable it at boot
 svc enable sshd             # Enable background service at boot (kessvc)
 svc list                    # Show status of all services
 update                      # Sync package indexes & lookup cache (kespkg update)

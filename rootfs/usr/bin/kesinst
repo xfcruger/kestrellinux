@@ -5,13 +5,26 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+trap '' INT TSTP QUIT
+
 export TERMINFO=/etc/terminfo
 [ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
 export NCURSES_NO_UTF8_ACS=1
 printf "\033%%G" 2>/dev/null || true
 
-BACKTITLE="[ KestrelLinux 2.8 ] :: System Deployment & Disk Utility"
-UI="dialog --ascii-lines --colors --backtitle"
+FOOTER_TEXT="KestrelLinux 2.8  |  https://github.com"
+UI="dialog --ascii-lines --colors --no-shadow"
+
+tui() {
+    local ROWS=$(stty size 2>/dev/null | awk '{print $1}')
+    local COLS=$(stty size 2>/dev/null | awk '{print $2}')
+    [ -z "$ROWS" ] && ROWS=25
+    [ -z "$COLS" ] && COLS=80
+    local PAD=$(( (COLS - ${#FOOTER_TEXT}) / 2 ))
+    [ "$PAD" -lt 0 ] && PAD=0
+    printf "\033[%d;1H\033[44;37;1m%*s%s%*s\033[0m\033[1;1H" "$ROWS" "$PAD" "" "$FOOTER_TEXT" "$((COLS - PAD - ${#FOOTER_TEXT}))" "" >/dev/tty 2>/dev/null || true
+    $UI "$@"
+}
 
 ensure_deps() {
     local NEED=""
@@ -56,18 +69,18 @@ step_network() {
     if command -v kesnet >/dev/null 2>&1; then
         kesnet
     else
-        $UI "$BACKTITLE" --title " Network " --msgbox "\nkesnet utility is not available." 7 42
+        tui --title " Network " --msgbox "\nkesnet utility is not available." 7 42
     fi
 }
 
 step_identity() {
     local H Q
-    H=$($UI "$BACKTITLE" --title " System Identity :: Hostname " \
+    H=$(tui --title " System Identity :: Hostname " \
         --inputbox "\nEnter machine hostname:" 9 48 "$NEW_HOST" 3>&1 1>&2 2>&3) || return 0
     [ -n "$H" ] && NEW_HOST="$H"
 
     [ -d /usr/share/zoneinfo/Europe ] || kespkg install tzdata >/dev/null 2>&1
-    Q=$($UI "$BACKTITLE" --title " System Identity :: Timezone " \
+    Q=$(tui --title " System Identity :: Timezone " \
         --inputbox "\nEnter city or region name (or UTC):" 9 52 "" 3>&1 1>&2 2>&3) || return 0
     [ -z "$Q" ] && return 0
     if [ "$Q" = "UTC" ] || [ "$Q" = "utc" ]; then
@@ -76,7 +89,7 @@ step_identity() {
     fi
     local MATCHES=$(cd /usr/share/zoneinfo && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$Q" | sort || true)
     if [ -z "$MATCHES" ]; then
-        $UI "$BACKTITLE" --title " Timezone " --msgbox "\nNo timezone found for '$Q'." 7 44
+        tui --title " Timezone " --msgbox "\nNo timezone found for '$Q'." 7 44
         return 0
     fi
     set --
@@ -84,27 +97,27 @@ step_identity() {
         set -- "$@" "$m" "Zone"
     done
     local SEL
-    SEL=$($UI "$BACKTITLE" --title " Select Timezone " \
+    SEL=$(tui --title " Select Timezone " \
         --menu "Choose your local timezone:" 15 54 8 "$@" 3>&1 1>&2 2>&3) && TZ_NAME="$SEL"
 }
 step_accounts() {
     local P1 P2 U UP1 UP2
-    P1=$($UI "$BACKTITLE" --title " Accounts :: Root Password " \
+    P1=$(tui --title " Accounts :: Root Password " \
         --insecure --passwordbox "\nSet 'root' password (leave empty for none):" 9 54 3>&1 1>&2 2>&3) || return 0
     if [ -z "$P1" ]; then
         ROOT_PASS=""
     else
-        P2=$($UI "$BACKTITLE" --title " Accounts :: Confirm Root " \
+        P2=$(tui --title " Accounts :: Confirm Root " \
             --insecure --passwordbox "\nConfirm 'root' password:" 9 48 3>&1 1>&2 2>&3) || return 0
         if [ "$P1" = "$P2" ]; then
             ROOT_PASS="$P1"
         else
-            $UI "$BACKTITLE" --title " Error " --msgbox "\n\Z1Root passwords did not match.\Zn" 7 42
+            tui --title " Error " --msgbox "\n\Z1Root passwords did not match.\Zn" 7 42
             return 0
         fi
     fi
 
-    U=$($UI "$BACKTITLE" --title " Accounts :: Sudo User " \
+    U=$(tui --title " Accounts :: Sudo User " \
         --inputbox "\nRegular user login (leave empty to skip):" 9 52 "$NEW_USER" 3>&1 1>&2 2>&3) || return 0
     if [ -z "$U" ]; then
         NEW_USER=""
@@ -112,15 +125,15 @@ step_accounts() {
         return 0
     fi
 
-    UP1=$($UI "$BACKTITLE" --title " Accounts :: Password for $U " \
+    UP1=$(tui --title " Accounts :: Password for $U " \
         --insecure --passwordbox "\nSet password for '$U':" 9 48 3>&1 1>&2 2>&3) || return 0
-    UP2=$($UI "$BACKTITLE" --title " Accounts :: Confirm $U " \
+    UP2=$(tui --title " Accounts :: Confirm $U " \
         --insecure --passwordbox "\nConfirm password for '$U':" 9 48 3>&1 1>&2 2>&3) || return 0
     if [ -n "$UP1" ] && [ "$UP1" = "$UP2" ]; then
         NEW_USER="$U"
         USER_PASS="$UP1"
     else
-        $UI "$BACKTITLE" --title " Error " --msgbox "\n\Z1User password cannot be empty and must match.\Zn" 7 50
+        tui --title " Error " --msgbox "\n\Z1User password cannot be empty and must match.\Zn" 7 50
     fi
 }
 
@@ -134,16 +147,16 @@ select_target_disk() {
         local MOD=$(cat "$blk/device/model" 2>/dev/null | tr -s ' ' || echo "Drive")
         set -- "$@" "$DNAME" "${GB} GB - ${MOD}"
     done
-    [ $# -eq 0 ] && { $UI "$BACKTITLE" --title " Error " --msgbox "\n\Z1No storage drives detected!\Zn" 7 40; return 1; }
+    [ $# -eq 0 ] && { tui --title " Error " --msgbox "\n\Z1No storage drives detected!\Zn" 7 40; return 1; }
     local SEL
-    SEL=$($UI "$BACKTITLE" --title " Storage :: Select Drive " \
+    SEL=$(tui --title " Storage :: Select Drive " \
         --menu "Choose target drive for KestrelLinux:" 14 60 6 "$@" 3>&1 1>&2 2>&3) || return 1
     TARGET_DISK="$SEL"
 }
 
 step_disks() {
     select_target_disk || return 0
-    $UI "$BACKTITLE" --title " Partition Editor " \
+    tui --title " Partition Editor " \
         --yesno "\nSelected drive: \Z4$TARGET_DISK\Zn\n\nLaunch interactive partition editor (cfdisk) now?" 9 54 || return 0
     clear
     NCURSES_NO_UTF8_ACS=1 cfdisk "$TARGET_DISK"
@@ -153,7 +166,7 @@ step_disks() {
 
 step_storage() {
     local MODE
-    MODE=$($UI "$BACKTITLE" --title " Storage & Filesystems " \
+    MODE=$(tui --title " Storage & Filesystems " \
         --menu "Configure disk layout, formatting & swap:" 15 68 4 \
         "auto"   "Auto-partition & format entire drive (${TARGET_DISK:-select drive})" \
         "format" "Format a partition (ext4 / xfs / btrfs / vfat / swap)" \
@@ -164,7 +177,7 @@ step_storage() {
         auto)
             [ -z "$TARGET_DISK" ] && { select_target_disk || return 0; }
             local FS
-            FS=$($UI "$BACKTITLE" --title " Root Filesystem " \
+            FS=$(tui --title " Root Filesystem " \
                 --menu "Choose filesystem for / (Root):" 13 58 3 \
                 "ext4"  "EXT4 - balanced speed & reliability" \
                 "xfs"   "XFS - high throughput journaling FS" \
@@ -180,18 +193,18 @@ step_storage() {
                 local CFS=$(blkid -s TYPE -o value "$dev" 2>/dev/null || echo "raw")
                 set -- "$@" "$dev" "${SZ} | current: ${CFS}"
             done
-            [ $# -eq 0 ] && { $UI "$BACKTITLE" --title " Format " --msgbox "\nNo partitions found. Use '4.Disks' first." 7 48; return 0; }
+            [ $# -eq 0 ] && { tui --title " Format " --msgbox "\nNo partitions found. Use '4.Disks' first." 7 48; return 0; }
             local P TFS
-            P=$($UI "$BACKTITLE" --title " Format Partition " \
+            P=$(tui --title " Format Partition " \
                 --menu "Select partition to format:" 15 60 7 "$@" 3>&1 1>&2 2>&3) || return 0
-            TFS=$($UI "$BACKTITLE" --title " Target Filesystem ($P) " \
+            TFS=$(tui --title " Target Filesystem ($P) " \
                 --menu "Select new filesystem:" 14 56 5 \
                 "ext4"  "Linux EXT4" \
                 "xfs"   "Linux XFS" \
                 "btrfs" "Linux BTRFS" \
                 "vfat"  "FAT32 (EFI System Partition)" \
                 "swap"  "Linux Swap" 3>&1 1>&2 2>&3) || return 0
-            $UI "$BACKTITLE" --title " \Z1Confirm Format\Zn " \
+            tui --title " \Z1Confirm Format\Zn " \
                 --yesno "\n\Z1WARNING: All data on $P will be erased!\Zn\n\nFormat $P as $TFS?" 9 54 || return 0
             umount "$P" 2>/dev/null || true
             case "$TFS" in
@@ -201,7 +214,7 @@ step_storage() {
                 vfat)  mkfs.vfat -F 32 -n EFI "$P" >/dev/null ;;
                 swap)  mkswap -L SWAP "$P" >/dev/null ;;
             esac
-            $UI "$BACKTITLE" --title " Done " --msgbox "\n$P formatted as $TFS." 7 40
+            tui --title " Done " --msgbox "\n$P formatted as $TFS." 7 40
             ;;
         manual)
             set --
@@ -211,13 +224,17 @@ step_storage() {
                 local CFS=$(blkid -s TYPE -o value "$dev" 2>/dev/null || echo "raw")
                 set -- "$@" "$dev" "${SZ} (${CFS})"
             done
-            [ $# -eq 0 ] && { $UI "$BACKTITLE" --title " Manual " --msgbox "\nNo partitions found." 7 38; return 0; }
+            [ $# -eq 0 ] && { tui --title " Manual " --msgbox "\nNo partitions found." 7 38; return 0; }
             local RP EP
-            RP=$($UI "$BACKTITLE" --title " Root Partition (/) " \
+            RP=$(tui --title " Root Partition (/) " \
                 --menu "Select partition for / (Root):" 14 56 6 "$@" 3>&1 1>&2 2>&3) || return 0
             if [ "$BOOT_MODE" = "UEFI" ]; then
-                EP=$($UI "$BACKTITLE" --title " EFI Partition (/boot/efi) " \
+                EP=$(tui --title " EFI Partition (/boot/efi) " \
                     --menu "Select FAT32 EFI partition:" 14 56 6 "$@" 3>&1 1>&2 2>&3) || return 0
+                if [ "$EP" = "$RP" ]; then
+                    tui --title " Error " --msgbox "\n\Z1EFI partition cannot be the same as Root partition!\Zn" 7 56
+                    return 0
+                fi
                 EFI_PART="$EP"
             fi
             ROOT_PART="$RP"
@@ -227,7 +244,7 @@ step_storage() {
             ;;
         swap)
             local SW
-            SW=$($UI "$BACKTITLE" --title " Swapfile Size " \
+            SW=$(tui --title " Swapfile Size " \
                 --inputbox "\nEnter /swapfile size (e.g. 2G, 4G, or 0 to disable):" 9 54 "$SWAP_SIZE" 3>&1 1>&2 2>&3) || return 0
             SWAP_SIZE="${SW:-0}"
             ;;
@@ -236,26 +253,25 @@ step_storage() {
 
 step_services() {
     local SV
-    SV=$($UI "$BACKTITLE" --title " Autostart Services " \
+    SV=$(tui --title " Autostart Services " \
         --checklist "Toggle background services to start on boot:" 12 62 2 \
         "kesweb" "Web Control Panel & File Manager (port 8080)" "$SVC_WEB" \
         "sshd"   "OpenSSH Remote Server (port 22)" "$SVC_SSH" 3>&1 1>&2 2>&3) || return 0
     echo "$SV" | grep -q "kesweb" && SVC_WEB="ON" || SVC_WEB="OFF"
     echo "$SV" | grep -q "sshd" && SVC_SSH="ON" || SVC_SSH="OFF"
 }
-
 show_summary_box() {
-    $UI "$BACKTITLE" --title " Deployment Configuration " \
+    tui --title " Deployment Configuration " \
         --msgbox "\n  Firmware Mode : $BOOT_MODE\n  Target Drive  : ${TARGET_DISK:-not selected}\n  Storage Mode  : $PART_MODE ($ROOT_FS)\n  Swapfile      : $SWAP_SIZE\n  Hostname      : $NEW_HOST\n  Timezone      : $TZ_NAME\n  Root Password : $([ -n "$ROOT_PASS" ] && echo "configured" || echo "none")\n  Sudo User     : ${NEW_USER:-disabled}\n  Autostart     : web=$SVC_WEB | sshd=$SVC_SSH" 15 54
 }
 
 step_deploy() {
     if [ -z "$TARGET_DISK" ] && [ "$PART_MODE" = "auto" ]; then
-        $UI "$BACKTITLE" --title " Missing Drive " --msgbox "\n\Z1Select a target drive in '4.Disks' or '5.Storage' first.\Zn" 7 58
+        tui --title " Missing Drive " --msgbox "\n\Z1Select a target drive in '4.Disks' or '5.Storage' first.\Zn" 7 58
         return 0
     fi
     if [ "$PART_MODE" = "manual" ] && [ -z "$ROOT_PART" ]; then
-        $UI "$BACKTITLE" --title " Missing Root " --msgbox "\n\Z1Assign a Root (/) partition in '5.Storage' first.\Zn" 7 56
+        tui --title " Missing Root " --msgbox "\n\Z1Assign a Root (/) partition in '5.Storage' first.\Zn" 7 56
         return 0
     fi
 
@@ -267,7 +283,7 @@ step_deploy() {
         [ -n "$EFI_PART" ] && PLAN="$PLAN\n  - Mount EFI (/boot/efi): $EFI_PART"
     fi
 
-    $UI "$BACKTITLE" --title " Ready to Deploy " \
+    tui --title " Ready to Deploy " \
         --yesno "\nDeployment Plan:\n\n${PLAN}\n  - Hostname: ${NEW_HOST} | Timezone: ${TZ_NAME}\n  - User: ${NEW_USER:-root only} | Swap: ${SWAP_SIZE}\n\n\Z1WARNING: Target partitions will be overwritten!\Zn\n\nStart deployment now?" 15 64 || return 0
 
     (
@@ -443,16 +459,16 @@ EOF
         echo "Deployment finished!"
         echo "XXX"
         sleep 1
-    ) | $UI "$BACKTITLE" --title " Deploying KestrelLinux 2.8 " --gauge "Initializing..." 8 64 0
+    ) | tui --title " Deploying KestrelLinux 2.8 " --gauge "Initializing..." 8 64 0
 
-    $UI "$BACKTITLE" --title " Complete " \
+    tui --title " Complete " \
         --yesno "\nKestrelLinux 2.8 is ready!\n\nRemove installation media and reboot now?" 9 52 && reboot -f
 }
 
 ensure_deps
 
 while true; do
-    CHOICE=$($UI "$BACKTITLE" --title " KestrelLinux 2.8 Setup " \
+    CHOICE=$(tui --title " KestrelLinux 2.8 Setup " \
         --extra-button --extra-label "Summary" \
         --cancel-label "Quit" \
         --menu "Firmware: ${BOOT_MODE} | Configure any section below and select Deploy:" 18 74 8 \

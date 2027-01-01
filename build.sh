@@ -2,7 +2,7 @@
 set -e
 
 DISTRO_NAME="kestrellinux"
-VERSION="2.5"
+VERSION="2.6"
 ARCH="x86_64"
 ISO_NAME="${DISTRO_NAME}-${VERSION}-${ARCH}.iso"
 
@@ -165,10 +165,10 @@ find . -print0 | cpio --null -ov --format=newc 2>/dev/null | xz -9 --check=crc32
 
 echo "=== [6/6] Configuring GRUB and creating ISO ==="
 cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
-set timeout=2
+set timeout=3
 set default=0
 
-menuentry "KestrelLinux 2.5 (x86_64)" {
+menuentry "KestrelLinux 2.6 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

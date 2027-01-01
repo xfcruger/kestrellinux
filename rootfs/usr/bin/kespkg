@@ -7,7 +7,7 @@ case "$1" in
     update|install|add|upgrade|remove|del|autoremove|clean|hold|unhold|ui)
         if [ "$(id -u)" -ne 0 ]; then
             command -v sudo >/dev/null 2>&1 && exec sudo "$0" "$@"
-            printf "\033[1;31m!!\033[0m root privileges required\n" >&2
+            printf "\033[1;31merror:\033[0m you cannot perform this operation unless you are root.\n" >&2
             exit 1
         fi
         ;;
@@ -28,55 +28,39 @@ ARCH="x86_64"
 mkdir -p "$DB_DIR" "$CACHE_DIR" "$INDEX_DIR" /tmp
 touch "$HOLD_FILE" 2>/dev/null || true
 
-msg() { printf "\033[1;36m::\033[0m \033[1m%s\033[0m\n" "$1"; }
-ok()  { printf "\033[1;32m->\033[0m %b\n" "$1"; }
-wrn() { printf "\033[1;33m!!\033[0m %s\n" "$1"; }
-err() { printf "\033[1;31m!!\033[0m %s\n" "$1" >&2; }
+msg() { printf "\033[1;34m::\033[0m \033[1m%s\033[0m\n" "$1"; }
+ok()  { printf " %b\n" "$1"; }
+wrn() { printf "\033[1;33mwarning:\033[0m %b\n" "$1"; }
+err() { printf "\033[1;31merror:\033[0m %b\n" "$1" >&2; }
+
+fmt_mib() {
+    awk -v b="${1:-0}" 'BEGIN { printf "%.2f MiB", b/1048576; }'
+}
 
 fmt_size() {
     awk -v b="${1:-0}" 'BEGIN {
-        if (b >= 1073741824) printf "%.2f GiB", b/1073741824;
-        else if (b >= 1048576) printf "%.1f MiB", b/1048576;
-        else if (b >= 1024) printf "%.0f KiB", b/1024;
+        if (b >= 1048576) printf "%.1f MiB", b/1048576;
+        else if (b >= 1024) printf "%.1f KiB", b/1024;
         else printf "%d B", b;
     }'
 }
 
-run_spinner() {
-    local PID="$1" TEXT="$2"
-    printf "\033[?25l"
-    local i=0
-    while kill -0 "$PID" 2>/dev/null; do
-        case $((i % 8)) in
-            0) C="|" ;; 1) C="/" ;; 2) C="-" ;; 3) C="\\" ;;
-            4) C="|" ;; 5) C="/" ;; 6) C="-" ;; 7) C="\\" ;;
-        esac
-        printf "\r\033[K\033[1;36m[%s]\033[0m %s..." "$C" "$TEXT"
-        i=$((i + 1))
-        sleep 0.1
-    done
-    printf "\r\033[K\033[?25h"
-    wait "$PID"
-}
-draw_bar() {
-    local CUR="$1" TOT="$2" STAGE="$3" LABEL="$4"
-    [ "$TOT" -le 0 ] && TOT=1
-    [ "$CUR" -gt "$TOT" ] && CUR="$TOT"
-    local PCT=$((CUR * 100 / TOT))
-    local FILL=$((PCT * 24 / 100))
+pacman_row() {
+    local LEFT="$1" META="$2" PCT="$3"
+    [ "$PCT" -gt 100 ] && PCT=100
+    [ "$PCT" -lt 0 ] && PCT=0
+    local WIDTH=28
+    local FILL=$((PCT * WIDTH / 100))
     local BAR="" i=0
-    while [ "$i" -lt 24 ]; do
+    while [ "$i" -lt "$WIDTH" ]; do
         if [ "$i" -lt "$FILL" ]; then
             BAR="${BAR}#"
-        elif [ "$i" -eq "$FILL" ] && [ "$CUR" -lt "$TOT" ]; then
-            BAR="${BAR}>"
         else
             BAR="${BAR}-"
         fi
         i=$((i + 1))
     done
-    printf "\r\033[K\033[1;36m..\033[0m %-11s [\033[1;32m%s\033[0m] \033[1m%3d%%\033[0m \033[2m(%d/%d)\033[0m %b" \
-        "$STAGE" "$BAR" "$PCT" "$CUR" "$TOT" "$LABEL"
+    printf "\r\033[K %-34s %18s [\033[1;32m%s\033[0m] %3d%%" "$LEFT" "$META" "$BAR" "$PCT"
 }
 
 fetch_file() {
@@ -92,46 +76,47 @@ fetch_file() {
 }
 
 usage() {
-    printf "\033[1;36m::\033[0m \033[1mkespkg 2.9\033[0m — KestrelLinux High-Speed Package Manager\n"
-    printf "   usage: kespkg <command> [args...]\n\n"
+    printf "\033[1;34m::\033[0m \033[1mkespkg 2.8\033[0m - KestrelLinux Package Manager\n"
+    printf "usage: kespkg <operation> [options] [targets]\n\n"
     cat << EOF
-  Core Commands:
-    update              sync repository databases
-    search [query]      search packages with size & install badge
-    ui [query]          interactive TUI package selector (checkboxes)
-    show <pkg>          inspect remote package details & size
-    tree <pkg>          visualize dependency tree with status colors
-    install <pkg...>    install packages (8x parallel fetch + summary)
-    upgrade             upgrade installed packages (skips held)
-    remove <pkg>        remove an installed package
-    autoremove          clean orphaned dependencies
-
-  Pinning & Diagnostics:
-    hold <pkg...>       pin package version (block upgrades)
-    unhold <pkg...>     unpin package version
-    check               audit integrity of all installed files
-    owns <path>         find which package owns a file
-    list                list installed packages ([HELD] / [DEP])
-    info <pkg>          show local package metadata
-    clean               purge download cache
+operations:
+  update              synchronise package databases
+  search [query]      search remote package databases
+  ui [query]          interactive TUI package selector
+  show <pkg>          display remote package information
+  tree <pkg>          display package dependency tree
+  install [-y] <pkg>  install packages with dependencies
+  upgrade             upgrade all out-of-date packages
+  remove <pkg>        remove an installed package
+  autoremove          remove unneeded dependencies
+  hold <pkg...>       pin package version (skip on upgrade)
+  unhold <pkg...>     unpin package version
+  check               check installed package file integrity
+  owns <path>         query the package that owns a file
+  list                list all installed packages
+  info <pkg>          display local package metadata
+  clean               remove cached package files
 EOF
     exit 1
 }
 
 update_repo() {
-    msg "syncing package databases ($REPOS)..."
+    msg "Synchronising package databases..."
     INDEX_FILES=""
     for REPO in $REPOS; do
         URL="${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/APKINDEX.tar.gz"
-        fetch_file "${INDEX_DIR}/${REPO}.tar.gz" "$URL" &
-        if run_spinner $! "fetching ${REPO} index"; then
+        pacman_row " ${REPO}" "downloading..." 35
+        if fetch_file "${INDEX_DIR}/${REPO}.tar.gz" "$URL"; then
             mkdir -p "${INDEX_DIR}/${REPO}"
             tar -xzf "${INDEX_DIR}/${REPO}.tar.gz" -C "${INDEX_DIR}/${REPO}"
             rm -f "${INDEX_DIR}/${REPO}.tar.gz"
             INDEX_FILES="$INDEX_FILES ${INDEX_DIR}/${REPO}/APKINDEX"
+            pacman_row " ${REPO}" "up to date" 100
+            echo ""
         else
             rm -f "${INDEX_DIR}/${REPO}.tar.gz"
-            err "failed to fetch ${REPO} index"
+            echo ""
+            err "failed to synchronise ${REPO}"
             exit 1
         fi
     done
@@ -142,8 +127,9 @@ update_repo() {
         /^$/ {
             if (p != "") {
                 if (sz == "") sz = "0"
+                if (csz == "") csz = sz
                 print p "\t" v "\t" repo "\t" t "\t" sz > all_out
-                print p "\t" repo "\t" v "\t" d "\t" t "\t" sz > meta_out
+                print p "\t" repo "\t" v "\t" d "\t" t "\t" sz "\t" csz > meta_out
                 print p "\t" p > prov_out
                 n = split(pr, arr, " ")
                 for (i = 1; i <= n; i++) {
@@ -151,7 +137,7 @@ update_repo() {
                     if (arr[i] != "") print arr[i] "\t" p > prov_out
                 }
             }
-            p=""; v=""; t=""; d=""; pr=""; sz=""; next
+            p=""; v=""; t=""; d=""; pr=""; sz=""; csz=""; next
         }
         FILENAME ~ /main\/APKINDEX$/ { repo="main" }
         FILENAME ~ /community\/APKINDEX$/ { repo="community" }
@@ -161,12 +147,12 @@ update_repo() {
         /^D:/ { d=substr($0,3) }
         /^p:/ { pr=substr($0,3) }
         /^I:/ { sz=substr($0,3) }
+        /^S:/ { csz=substr($0,3) }
     ' $INDEX_FILES
 
     sort -u "${INDEX_DIR}/ALL.list" -o "${INDEX_DIR}/ALL.list"
     awk '!seen[$1]++' "${INDEX_DIR}/PROVIDERS.map" > "${INDEX_DIR}/PROVIDERS.tmp" && mv "${INDEX_DIR}/PROVIDERS.tmp" "${INDEX_DIR}/PROVIDERS.map"
     awk '!seen[$1]++' "${INDEX_DIR}/META.map" > "${INDEX_DIR}/META.tmp" && mv "${INDEX_DIR}/META.tmp" "${INDEX_DIR}/META.map"
-    ok "indexed \033[1m$(wc -l < "${INDEX_DIR}/ALL.list")\033[0m packages"
 }
 
 ensure_index() {
@@ -203,11 +189,12 @@ resolve_tree_fast() {
             }
             while ((getline line < "'"${INDEX_DIR}/META.map"'") > 0) {
                 split(line, m, "\t")
-                meta_repo[m[1]] = m[2]
-                meta_ver[m[1]]  = m[3]
-                meta_deps[m[1]] = m[4]
-                meta_desc[m[1]] = m[5]
-                meta_size[m[1]] = m[6]
+                meta_repo[m[1]]  = m[2]
+                meta_ver[m[1]]   = m[3]
+                meta_deps[m[1]]  = m[4]
+                meta_desc[m[1]]  = m[5]
+                meta_size[m[1]]  = m[6]
+                meta_csize[m[1]] = m[7]
             }
             m_cnt = split(targets, t_arr, " ")
             for (k = 1; k <= m_cnt; k++) {
@@ -222,7 +209,7 @@ resolve_tree_fast() {
             for (i = 1; i <= cnt; i++) {
                 p = order[i]
                 man = (p in req) ? "1" : "0"
-                print p "\t" meta_repo[p] "\t" meta_ver[p] "\t" man "\t" meta_deps[p] "\t" meta_desc[p] "\t" meta_size[p]
+                print p "\t" meta_repo[p] "\t" meta_ver[p] "\t" man "\t" meta_deps[p] "\t" meta_desc[p] "\t" meta_size[p] "\t" meta_csize[p]
             }
         }
     '
@@ -233,18 +220,20 @@ info_remote() {
     [ -z "$TARGET" ] && usage
     ensure_index
     local LINE=$(awk -F'\t' -v pkg="$TARGET" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
-    [ -z "$LINE" ] && { err "package '$TARGET' not found"; exit 1; }
+    [ -z "$LINE" ] && { err "package '$TARGET' was not found"; exit 1; }
     local SZ=$(fmt_size "$(echo "$LINE" | cut -f6)")
-    local INST_ST="\033[2mnot installed\033[0m"
-    [ -f "$DB_DIR/${TARGET}.info" ] && INST_ST="\033[1;32minstalled\033[0m"
-    grep -qx "$TARGET" "$HOLD_FILE" 2>/dev/null && INST_ST="$INST_ST \033[1;33m[HELD]\033[0m"
+    local INST_ST="None"
+    [ -f "$DB_DIR/${TARGET}.info" ] && INST_ST="Installed"
+    grep -qx "$TARGET" "$HOLD_FILE" 2>/dev/null && INST_ST="$INST_ST [Held]"
 
-    printf "\033[1mname        :\033[0m \033[1;32m%s\033[0m (%b)\n" "$(echo "$LINE" | cut -f1)" "$INST_ST"
-    printf "\033[1mversion     :\033[0m %s\n" "$(echo "$LINE" | cut -f3)"
-    printf "\033[1mrepository  :\033[0m %s\n" "$(echo "$LINE" | cut -f2)"
-    printf "\033[1msize        :\033[0m %s\n" "$SZ"
-    printf "\033[1mdescription :\033[0m %s\n" "$(echo "$LINE" | cut -f5)"
-    printf "\033[1mdependencies:\033[0m %s\n" "$(echo "$LINE" | cut -f4)"
+    printf "\033[1mRepository      :\033[0m %s\n" "$(echo "$LINE" | cut -f2)"
+    printf "\033[1mName            :\033[0m %s\n" "$(echo "$LINE" | cut -f1)"
+    printf "\033[1mVersion         :\033[0m %s\n" "$(echo "$LINE" | cut -f3)"
+    printf "\033[1mDescription     :\033[0m %s\n" "$(echo "$LINE" | cut -f5)"
+    printf "\033[1mArchitecture    :\033[0m %s\n" "$ARCH"
+    printf "\033[1mDepends On      :\033[0m %s\n" "$(echo "$LINE" | cut -f4)"
+    printf "\033[1mInstalled Size  :\033[0m %s\n" "$SZ"
+    printf "\033[1mStatus          :\033[0m %s\n" "$INST_ST"
 }
 
 tree_pkg() {
@@ -265,7 +254,7 @@ tree_pkg() {
         function draw(pkg, prefix, last,   n, arr, i, d, rp, children, c_cnt, tag) {
             tag = is_inst(pkg) ? "\033[1;32m[installed]\033[0m" : "\033[2m(" meta_ver[pkg] ")\033[0m"
             if (prefix == "") {
-                printf "\033[1;36m%s\033[0m %s\n", pkg, tag
+                printf "\033[1;34m%s\033[0m %s\n", pkg, tag
             } else {
                 printf "%s%s \033[1m%s\033[0m %s\n", prefix, (last ? "`--" : "|--"), pkg, tag
             }
@@ -286,19 +275,30 @@ tree_pkg() {
         BEGIN {
             while ((getline l < "'"${INDEX_DIR}/PROVIDERS.map"'") > 0) { split(l, kv, "\t"); prov[kv[1]] = kv[2] }
             while ((getline l < "'"${INDEX_DIR}/META.map"'") > 0) { split(l, m, "\t"); meta_ver[m[1]] = m[3]; meta_deps[m[1]] = m[4] }
-            if (!(target in meta_ver)) { print "!! package not found: " target > "/dev/stderr"; exit 1 }
+            if (!(target in meta_ver)) { print "error: target not found: " target > "/dev/stderr"; exit 1 }
             draw(target, "", 1)
         }
     '
 }
+
 install_many() {
+    local AUTO_YES=0
+    local PKGS_REQ=""
+    for arg in "$@"; do
+        case "$arg" in
+            -y|--yes) AUTO_YES=1 ;;
+            *) PKGS_REQ="$PKGS_REQ $arg" ;;
+        esac
+    done
+    set -- $PKGS_REQ
     [ $# -eq 0 ] && usage
     ensure_index
 
+    msg "Resolving dependencies..."
     local PLAN_FILE=$(mktemp /tmp/kespkg_plan.XXXXXX)
     if ! resolve_tree_fast "$@" > "$PLAN_FILE"; then
         rm -f "$PLAN_FILE"
-        err "one or more packages not found in repository"
+        err "target not found"
         exit 1
     fi
 
@@ -311,76 +311,87 @@ install_many() {
     local TOTAL=$(wc -l < "$PLAN_FILE" | tr -d ' ')
     if [ "$TOTAL" -eq 0 ]; then
         rm -f "$PLAN_FILE"
-        ok "all requested packages are already installed"
+        wrn "all targets are already installed -- skipping"
         return 0
     fi
 
-    local TOTAL_BYTES=0
-    printf "\n\033[1mTransaction Summary (%d package(s)):\033[0m\n" "$TOTAL"
-    while IFS='	' read -r PKG REPO VER MAN DEPS DESC SZ; do
-        TOTAL_BYTES=$((TOTAL_BYTES + ${SZ:-0}))
-        local HSZ=$(fmt_size "${SZ:-0}")
-        if [ "$MAN" = "1" ]; then
-            printf "  \033[1;32m[new]\033[0m %-22s \033[1m%-14s\033[0m \033[2m%8s\033[0m\n" "$PKG" "$VER" "$HSZ"
-        else
-            printf "  \033[2m[dep]\033[0m %-22s \033[2m%-14s %8s\033[0m\n" "$PKG" "$VER" "$HSZ"
-        fi
+    local INST_BYTES=0 DL_BYTES=0
+    printf "\n\033[1mPackages (%d)\033[0m " "$TOTAL"
+    while IFS='	' read -r PKG REPO VER MAN DEPS DESC SZ CSZ; do
+        INST_BYTES=$((INST_BYTES + ${SZ:-0}))
+        DL_BYTES=$((DL_BYTES + ${CSZ:-0}))
+        printf "%s\033[2m-%s\033[0m  " "$PKG" "$VER"
     done < "$PLAN_FILE"
-    printf "  \033[1;36mTotal Installed Size:\033[0m \033[1m%s\033[0m\n\n" "$(fmt_size "$TOTAL_BYTES")"
+    printf "\n\n"
 
-    printf "\033[1;36m::\033[0m \033[1mInstall? [y/N]:\033[0m "
-    read -r ANS
-    case "$ANS" in
-        y|Y|yes|YES) ;;
-        *)
-            rm -f "$PLAN_FILE"
-            wrn "installation aborted"
-            return 0
-            ;;
-    esac
-    echo ""
+    printf "\033[1mTotal Download Size:\033[0m   %8s\n" "$(fmt_mib "$DL_BYTES")"
+    printf "\033[1mTotal Installed Size:\033[0m  %8s\n\n" "$(fmt_mib "$INST_BYTES")"
+
+    if [ "$AUTO_YES" -eq 0 ]; then
+        printf "\033[1;34m::\033[0m \033[1mProceed with installation? [Y/n]\033[0m "
+        read -r ANS
+        case "$ANS" in
+            ""|y|Y|yes|YES) ;;
+            *)
+                rm -f "$PLAN_FILE"
+                return 0
+                ;;
+        esac
+    fi
 
     stty -echo 2>/dev/null || true
 
-    # Phase 1: 8-thread parallel download
-    local DONE=0 JOBS=0
-    while IFS='	' read -r PKG REPO VER MAN DEPS DESC SZ; do
+    msg "Retrieving packages..."
+    local STAT_DIR=$(mktemp -d /tmp/kesdl.XXXXXX)
+    local JOBS=0
+    while IFS='	' read -r PKG REPO VER MAN DEPS DESC SZ CSZ; do
         local APK_FILE="${PKG}-${VER}.apk"
         if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
-            fetch_file "${CACHE_DIR}/${APK_FILE}" "${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/${APK_FILE}" &
+            (
+                fetch_file "${CACHE_DIR}/${APK_FILE}" "${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/${APK_FILE}"
+                touch "${STAT_DIR}/${PKG}.done"
+            ) &
             JOBS=$((JOBS + 1))
-            if [ "$JOBS" -ge 8 ]; then
-                wait; DONE=$((DONE + JOBS)); JOBS=0
-                draw_bar "$DONE" "$TOTAL" "downloading" "\033[2m(${DONE}/${TOTAL})\033[0m"
-            fi
+            while [ "$JOBS" -ge 16 ]; do
+                sleep 0.12
+                JOBS=$(jobs -rp | wc -l | tr -d ' ')
+                local FIN=$(ls -1 "$STAT_DIR" 2>/dev/null | wc -l | tr -d ' ')
+                pacman_row "Total (${FIN}/${TOTAL})" "$(fmt_mib "$DL_BYTES")" "$((FIN * 100 / TOTAL))"
+            done
         else
-            DONE=$((DONE + 1))
-            draw_bar "$DONE" "$TOTAL" "cached" "\033[2m(${DONE}/${TOTAL})\033[0m"
+            touch "${STAT_DIR}/${PKG}.done"
         fi
     done < "$PLAN_FILE"
 
-    [ "$JOBS" -gt 0 ] && wait
-    draw_bar "$TOTAL" "$TOTAL" "downloading" "\033[1mcomplete\033[0m"
-    echo ""
+    while [ "$(jobs -rp | wc -l | tr -d ' ')" -gt 0 ]; do
+        sleep 0.12
+        local FIN=$(ls -1 "$STAT_DIR" 2>/dev/null | wc -l | tr -d ' ')
+        pacman_row "Total (${FIN}/${TOTAL})" "$(fmt_mib "$DL_BYTES")" "$((FIN * 100 / TOTAL))"
+    done
+    rm -rf "$STAT_DIR"
+    printf "\r\033[K"
+
+    while IFS='	' read -r PKG REPO VER MAN DEPS DESC SZ CSZ; do
+        local HSZ=$(fmt_size "${CSZ:-0}")
+        pacman_row "${PKG}-${VER}" "$HSZ" 100
+        echo ""
+    done < "$PLAN_FILE"
+    pacman_row "Total (${TOTAL}/${TOTAL})" "$(fmt_mib "$DL_BYTES")" 100
     echo ""
 
-    # Phase 2: Sequential installation — each package on its own line in order
+    msg "Processing package changes..."
     local STEP=0
-    while IFS='	' read -r PKG REPO VER MAN DEPS DESC SZ; do
+    while IFS='	' read -r PKG REPO VER MAN DEPS DESC SZ CSZ; do
         STEP=$((STEP + 1))
-        local TAG_STR="\033[2m[dep]\033[0m ${PKG}"
-        [ "$MAN" = "1" ] && TAG_STR="\033[1;32m[new]\033[0m \033[1m${PKG}\033[0m"
-
-        printf "\033[1;36m..\033[0m \033[2m(%d/%d)\033[0m installing %b \033[2m(%s)\033[0m" "$STEP" "$TOTAL" "$TAG_STR" "$VER"
-
         local APK_FILE="${PKG}-${VER}.apk"
         if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
             stty echo 2>/dev/null || true
             rm -f "$PLAN_FILE"
-            echo ""
-            err "failed to download $APK_FILE"
+            err "failed to retrieve file '${APK_FILE}'"
             exit 1
         fi
+
+        pacman_row "(${STEP}/${TOTAL}) installing ${PKG}" "" 35
 
         local TMP_DIR=$(mktemp -d)
         tar -xzf "${CACHE_DIR}/${APK_FILE}" -C "$TMP_DIR" 2>/dev/null || true
@@ -415,18 +426,17 @@ INFO_EOF
         fi
 
         rm -rf "$TMP_DIR" "${CACHE_DIR}/${APK_FILE}"
-        printf " \033[1;32m[OK]\033[0m\n"
+        pacman_row "(${STEP}/${TOTAL}) installing ${PKG}" "" 100
+        echo ""
     done < "$PLAN_FILE"
 
-    echo ""
-    ok "installed \033[1m$TOTAL\033[0m package(s)"
     stty echo 2>/dev/null || true
     rm -f "$PLAN_FILE"
 }
 
 ui_selector() {
     ensure_index
-    command -v dialog >/dev/null 2>&1 || install_many dialog
+    command -v dialog >/dev/null 2>&1 || install_many -y dialog
     export TERMINFO=/etc/terminfo
     [ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
     export NCURSES_NO_UTF8_ACS=1
@@ -434,7 +444,7 @@ ui_selector() {
     local QUERY="$1"
     if [ -z "$QUERY" ]; then
         QUERY=$(dialog --ascii-lines --clear --title " kespkg 2.8 - Search " \
-            --inputbox "Enter package name or keyword to search:" 9 52 "" 3>&1 1>&2 2>&3) || { clear; return 0; }
+            --inputbox "Enter package name or keyword:" 9 52 "" 3>&1 1>&2 2>&3) || { clear; return 0; }
     fi
     [ -z "$QUERY" ] && { clear; return 0; }
 
@@ -463,7 +473,7 @@ ui_selector() {
 
     local CHOSEN
     CHOSEN=$(dialog --ascii-lines --clear --title " kespkg 2.8 - Select ($QUERY) " \
-        --checklist "Space to toggle, Enter to install selected:" 18 72 10 "$@" 3>&1 1>&2 2>&3) || { clear; return 0; }
+        --checklist "Space to toggle, Enter to install:" 18 72 10 "$@" 3>&1 1>&2 2>&3) || { clear; return 0; }
     clear
 
     local TO_INSTALL=""
@@ -471,7 +481,7 @@ ui_selector() {
         p=$(echo "$p" | tr -d '"')
         [ ! -f "$DB_DIR/${p}.info" ] && TO_INSTALL="$TO_INSTALL $p"
     done
-    [ -n "$TO_INSTALL" ] && install_many $TO_INSTALL || ok "no new packages selected"
+    [ -n "$TO_INSTALL" ] && install_many -y $TO_INSTALL || wrn "nothing to do"
 }
 
 hold_pkgs() {
@@ -481,7 +491,7 @@ hold_pkgs() {
             wrn "'$p' is already held"
         else
             echo "$p" >> "$HOLD_FILE"
-            ok "pinned '\033[1m$p\033[0m' (will be skipped during upgrade)"
+            ok ":: holding package '$p'"
         fi
     done
 }
@@ -491,7 +501,7 @@ unhold_pkgs() {
     for p in "$@"; do
         if grep -qx "$p" "$HOLD_FILE" 2>/dev/null; then
             sed -i "/^${p}$/d" "$HOLD_FILE"
-            ok "unpinned '\033[1m$p\033[0m'"
+            ok ":: unholding package '$p'"
         else
             wrn "'$p' was not held"
         fi
@@ -499,7 +509,7 @@ unhold_pkgs() {
 }
 
 check_integrity() {
-    msg "auditing installed package files..."
+    msg "Checking package file integrity..."
     local BROKEN=0 CHECKED=0
     for flist in "$DB_DIR"/*.files; do
         [ -e "$flist" ] || { ok "no packages installed"; return 0; }
@@ -509,17 +519,17 @@ check_integrity() {
             [ -z "$F" ] && continue
             CHECKED=$((CHECKED + 1))
             if [ ! -e "$F" ] && [ ! -L "$F" ]; then
-                [ "$MISS" -eq 0 ] && err "broken package: \033[1m$PNAME\033[0m"
-                printf "    missing: %s\n" "$F"
+                [ "$MISS" -eq 0 ] && wrn "${PNAME}: missing files detected"
+                printf "  %s\n" "$F"
                 MISS=$((MISS + 1))
                 BROKEN=$((BROKEN + 1))
             fi
         done < "$flist"
     done
     if [ "$BROKEN" -eq 0 ]; then
-        ok "verified \033[1m$CHECKED\033[0m files — all packages intact"
+        ok ":: ${CHECKED} files verified -- all packages intact"
     else
-        err "found $BROKEN missing file(s)"
+        err "${BROKEN} missing file(s) found"
         exit 1
     fi
 }
@@ -533,35 +543,38 @@ owns_file() {
         [ -e "$flist" ] || break
         if grep -qx "$TARGET" "$flist" 2>/dev/null; then
             local PNAME=$(basename "$flist" .files)
-            ok "\033[1m$TARGET\033[0m is owned by \033[1;32m$PNAME\033[0m"
+            local VER=""
+            [ -f "$DB_DIR/${PNAME}.info" ] && . "$DB_DIR/${PNAME}.info"
+            printf "%s is owned by \033[1m%s\033[0m \033[1;32m%s\033[0m\n" "$TARGET" "$PNAME" "$VERSION"
             FOUND=1
         fi
     done
-    [ "$FOUND" -eq 0 ] && { wrn "no installed package owns '$TARGET'"; exit 1; }
+    [ "$FOUND" -eq 0 ] && { err "No package owns $TARGET"; exit 1; }
 }
+
 remove_pkg() {
     local NAME="$1"
     [ -z "$NAME" ] && usage
-    [ ! -f "$DB_DIR/${NAME}.files" ] && { err "'$NAME' is not installed"; exit 1; }
+    [ ! -f "$DB_DIR/${NAME}.files" ] && { err "target not found: $NAME"; exit 1; }
     stty -echo 2>/dev/null || true
     local TOTAL=$(wc -l < "$DB_DIR/${NAME}.files" | tr -d ' ') CUR=0
+    pacman_row "(1/1) removing ${NAME}" "" 20
     while IFS= read -r FILE; do
         CUR=$((CUR + 1))
         if [ -n "$FILE" ] && [ -e "$FILE" -o -L "$FILE" ]; then
             rm -f "$FILE"
             rmdir -p "$(dirname "$FILE")" 2>/dev/null || true
         fi
-        [ $((CUR % 15)) -eq 0 ] && draw_bar "$CUR" "$TOTAL" "removing" "\033[1m${NAME}\033[0m"
     done < "$DB_DIR/${NAME}.files"
     rm -f "$DB_DIR/${NAME}.files" "$DB_DIR/${NAME}.info"
     sed -i "/^${NAME}$/d" "$HOLD_FILE" 2>/dev/null || true
-    draw_bar "$TOTAL" "$TOTAL" "removed" "\033[1mcomplete\033[0m"
+    pacman_row "(1/1) removing ${NAME}" "" 100
     echo ""
     stty echo 2>/dev/null || true
 }
 
 autoremove_pkgs() {
-    msg "checking orphaned dependencies..."
+    msg "Checking unneeded dependencies..."
     local REMOVED_ANY=0 PASS=1
     while [ "$PASS" -eq 1 ]; do
         PASS=0; local NEEDED=""
@@ -573,17 +586,18 @@ autoremove_pkgs() {
             fi
         done
     done
-    [ "$REMOVED_ANY" -eq 0 ] && ok "no orphaned dependencies"
+    [ "$REMOVED_ANY" -eq 0 ] && ok " there is nothing to do"
 }
 
 upgrade_pkgs() {
     update_repo
+    msg "Starting full system upgrade..."
     local TO_UP=""
     for info in "$DB_DIR"/*.info; do
-        [ -e "$info" ] || { ok "no packages installed"; return; }
+        [ -e "$info" ] || { ok " there is nothing to do"; return; }
         NAME=""; VERSION=""; . "$info"
         if grep -qx "$NAME" "$HOLD_FILE" 2>/dev/null; then
-            wrn "skipping held package: \033[1m$NAME\033[0m ($VERSION)"
+            wrn "${NAME}: ignoring package upgrade (${VERSION})"
             continue
         fi
         local NEW_VER=$(awk -F'\t' -v pkg="$NAME" '$1 == pkg { print $3; exit }' "${INDEX_DIR}/META.map")
@@ -595,7 +609,7 @@ upgrade_pkgs() {
     if [ -n "$TO_UP" ]; then
         install_many $TO_UP
     else
-        ok "all packages up to date"
+        ok " there is nothing to do"
     fi
 }
 
@@ -606,37 +620,27 @@ search_pkgs() {
             f = db "/" $1 ".info"
             badge = ""
             if ((getline l < f) >= 0) { close(f); badge = " \033[1;36m[installed]\033[0m" }
-            sz = $5 + 0
-            if (sz >= 1048576) hsz = sprintf("%.1f MiB", sz/1048576)
-            else if (sz >= 1024) hsz = sprintf("%.0f KiB", sz/1024)
-            else hsz = sprintf("%d B", sz)
-            printf "\033[1;32m%s\033[0m \033[1m%s\033[0m \033[2m[%s | %s]\033[0m%s\n    %s\n", $1, $2, $3, hsz, badge, $4
+            printf "\033[1;35m%s/\033[0m\033[1m%s\033[0m \033[1;32m%s\033[0m%s\n    %s\n", $3, $1, $2, badge, $4
             found++
         }
-        END { if (!found) print "no matching packages" }
+        END { if (!found) print "no matching packages found" }
     ' "${INDEX_DIR}/ALL.list"
 }
 
 list_pkgs() {
-    printf "\033[1m%-22s %-14s %-10s %s\033[0m\n" "PACKAGE" "VERSION" "STATUS" "DESCRIPTION"
     for info in "$DB_DIR"/*.info; do
-        [ -e "$info" ] || { printf "\033[2m(no packages installed)\033[0m\n"; return; }
+        [ -e "$info" ] || { ok "no packages installed"; return; }
         MANUAL="1"; . "$info"
-        local ST_TXT="manual" ST_CLR="\033[2m"
-        if [ "$MANUAL" = "0" ]; then
-            ST_TXT="dep"
-        fi
-        if grep -qx "$NAME" "$HOLD_FILE" 2>/dev/null; then
-            ST_TXT="HELD"
-            ST_CLR="\033[1;33m"
-        fi
-        printf "\033[1;32m%-22s\033[0m %-14s %b%-10s\033[0m %s\n" "$NAME" "$VERSION" "$ST_CLR" "$ST_TXT" "$DESC"
+        local TAG=""
+        [ "$MANUAL" = "0" ] && TAG=" \033[2m[dep]\033[0m"
+        grep -qx "$NAME" "$HOLD_FILE" 2>/dev/null && TAG=" \033[1;33m[held]\033[0m"
+        printf "\033[1m%s\033[0m \033[1;32m%s\033[0m%b\n" "$NAME" "$VERSION" "$TAG"
     done
 }
 
 info_pkg() {
     [ -z "$1" ] && usage
-    [ ! -f "$DB_DIR/${1}.info" ] && { err "'$1' is not installed"; exit 1; }
+    [ ! -f "$DB_DIR/${1}.info" ] && { err "package '$1' was not found"; exit 1; }
     cat "$DB_DIR/${1}.info"
 }
 
@@ -659,6 +663,6 @@ case "$CMD" in
     owns)             owns_file "$1" ;;
     list)             list_pkgs ;;
     info)             info_pkg "$1" ;;
-    clean)            rm -rf "$CACHE_DIR"/* && ok "cache cleared" ;;
+    clean)            rm -rf "$CACHE_DIR"/* && ok "cache directory cleaned" ;;
     *)                usage ;;
 esac

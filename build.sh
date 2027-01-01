@@ -144,7 +144,8 @@ else
     make -j$(nproc) CC="gcc -std=gnu11 -Wno-error=unterminated-string-initialization" bzImage
     cp arch/x86/boot/bzImage "${CACHE_DIR}/vmlinuz-${KERNEL_VER}"
     cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
-fiecho "=== [3/6] Building Static BusyBox ${BUSYBOX_VER} ==="
+fi
+echo "=== [3/6] Building Static BusyBox ${BUSYBOX_VER} ==="
 if [ -d "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}" ]; then
     echo "-> Using cached BusyBox!"
     cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"

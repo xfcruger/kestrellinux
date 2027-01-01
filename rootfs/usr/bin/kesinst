@@ -469,7 +469,7 @@ EOF
         echo "Deployment finished!"
         echo "XXX"
         sleep 1
-    ) >/dev/null 2>&1 | tui --title " Deploying KestrelLinux 2.9 " --gauge "Initializing..." 8 64 0
+    ) | tui --title " Deploying KestrelLinux 2.9 " --gauge "Initializing..." 8 64 0
 
     rm -f "$DIALOGRC"
     tui --title " Complete " \

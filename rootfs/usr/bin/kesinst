@@ -12,6 +12,13 @@ export TERMINFO=/etc/terminfo
 export NCURSES_NO_UTF8_ACS=1
 printf "\033%%G" 2>/dev/null || true
 
+# Configure dialog to use '*' in checklists
+export DIALOGRC=/tmp/kesinst_dialogrc
+cat << 'EOF' > "$DIALOGRC"
+use_shadow = ON
+use_colors = ON
+EOF
+
 FOOTER_TEXT="KestrelLinux 2.9  |  https://github.com"
 UI="dialog --ascii-lines --colors"
 
@@ -66,6 +73,8 @@ SVC_SSH="OFF"
 SWAP_SIZE="2G"
 
 step_network() {
+    tui --title " Step 1/6 :: Network " \
+        --yesno "\nConfigure Wi-Fi or Ethernet connection now?" 8 50 || return 0
     if command -v kesnet >/dev/null 2>&1; then
         kesnet
     else
@@ -75,68 +84,78 @@ step_network() {
 
 step_identity() {
     local H Q
-    H=$(tui --title " System Identity :: Hostname " \
-        --inputbox "\nEnter machine hostname:" 9 48 "$NEW_HOST" 3>&1 1>&2 2>&3) || return 0
+    H=$(tui --title " Step 2/6 :: Hostname " \
+        --inputbox "\nEnter machine hostname:" 9 48 "$NEW_HOST" 3>&1 1>&2 2>&3) || return 1
     [ -n "$H" ] && NEW_HOST="$H"
 
     [ -d /usr/share/zoneinfo/Europe ] || kespkg install -y tzdata >/dev/null 2>&1
-    Q=$(tui --title " System Identity :: Timezone " \
-        --inputbox "\nEnter city or region name (or UTC):" 9 52 "" 3>&1 1>&2 2>&3) || return 0
-    [ -z "$Q" ] && return 0
-    if [ "$Q" = "UTC" ] || [ "$Q" = "utc" ]; then
-        TZ_NAME="UTC"
-        return 0
-    fi
-    local MATCHES=$(cd /usr/share/zoneinfo && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$Q" | sort || true)
-    if [ -z "$MATCHES" ]; then
-        tui --title " Timezone " --msgbox "\nNo timezone found for '$Q'." 7 44
-        return 0
-    fi
-    set --
-    for m in $MATCHES; do
-        set -- "$@" "$m" "Zone"
+    while true; do
+        Q=$(tui --title " Step 2/6 :: Timezone " \
+            --inputbox "\nEnter city or region name (or UTC):" 9 52 "UTC" 3>&1 1>&2 2>&3) || return 1
+        [ -z "$Q" ] && Q="UTC"
+        if [ "$Q" = "UTC" ] || [ "$Q" = "utc" ]; then
+            TZ_NAME="UTC"
+            break
+        fi
+        local MATCHES=$(cd /usr/share/zoneinfo && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$Q" | sort || true)
+        if [ -z "$MATCHES" ]; then
+            tui --title " Timezone " --msgbox "\nNo timezone found for '$Q'. Try again." 7 46
+            continue
+        fi
+        set --
+        for m in $MATCHES; do
+            set -- "$@" "$m" "Zone"
+        done
+        local SEL
+        if SEL=$(tui --title " Select Timezone " \
+            --menu "Choose your local timezone:" 15 54 8 "$@" 3>&1 1>&2 2>&3); then
+            TZ_NAME="$SEL"
+            break
+        fi
     done
-    local SEL
-    SEL=$(tui --title " Select Timezone " \
-        --menu "Choose your local timezone:" 15 54 8 "$@" 3>&1 1>&2 2>&3) && TZ_NAME="$SEL"
+    return 0
 }
+
 step_accounts() {
     local P1 P2 U UP1 UP2
-    P1=$(tui --title " Accounts :: Root Password " \
-        --insecure --passwordbox "\nSet 'root' password (leave empty for none):" 9 54 3>&1 1>&2 2>&3) || return 0
-    if [ -z "$P1" ]; then
-        ROOT_PASS=""
-    else
-        P2=$(tui --title " Accounts :: Confirm Root " \
-            --insecure --passwordbox "\nConfirm 'root' password:" 9 48 3>&1 1>&2 2>&3) || return 0
+    while true; do
+        P1=$(tui --title " Step 3/6 :: Root Password " \
+            --insecure --passwordbox "\nSet 'root' password (leave empty for none):" 9 54 3>&1 1>&2 2>&3) || return 1
+        if [ -z "$P1" ]; then
+            ROOT_PASS=""
+            break
+        fi
+        P2=$(tui --title " Step 3/6 :: Confirm Root " \
+            --insecure --passwordbox "\nConfirm 'root' password:" 9 48 3>&1 1>&2 2>&3) || return 1
         if [ "$P1" = "$P2" ]; then
             ROOT_PASS="$P1"
-        else
-            tui --title " Error " --msgbox "\n\Z1Root passwords did not match.\Zn" 7 42
-            return 0
+            break
         fi
-    fi
+        tui --title " Error " --msgbox "\n\Z1Root passwords did not match. Try again.\Zn" 7 48
+    done
 
-    U=$(tui --title " Accounts :: Sudo User " \
-        --inputbox "\nRegular user login (leave empty to skip):" 9 52 "$NEW_USER" 3>&1 1>&2 2>&3) || return 0
+    U=$(tui --title " Step 3/6 :: Sudo User " \
+        --inputbox "\nRegular user login (leave empty to skip):" 9 52 "$NEW_USER" 3>&1 1>&2 2>&3) || return 1
     if [ -z "$U" ]; then
         NEW_USER=""
         USER_PASS=""
         return 0
     fi
 
-    UP1=$(tui --title " Accounts :: Password for $U " \
-        --insecure --passwordbox "\nSet password for '$U':" 9 48 3>&1 1>&2 2>&3) || return 0
-    UP2=$(tui --title " Accounts :: Confirm $U " \
-        --insecure --passwordbox "\nConfirm password for '$U':" 9 48 3>&1 1>&2 2>&3) || return 0
-    if [ -n "$UP1" ] && [ "$UP1" = "$UP2" ]; then
-        NEW_USER="$U"
-        USER_PASS="$UP1"
-    else
-        tui --title " Error " --msgbox "\n\Z1User password cannot be empty and must match.\Zn" 7 50
-    fi
+    while true; do
+        UP1=$(tui --title " Step 3/6 :: Password for $U " \
+            --insecure --passwordbox "\nSet password for '$U':" 9 48 3>&1 1>&2 2>&3) || return 1
+        UP2=$(tui --title " Step 3/6 :: Confirm $U " \
+            --insecure --passwordbox "\nConfirm password for '$U':" 9 48 3>&1 1>&2 2>&3) || return 1
+        if [ -n "$UP1" ] && [ "$UP1" = "$UP2" ]; then
+            NEW_USER="$U"
+            USER_PASS="$UP1"
+            break
+        fi
+        tui --title " Error " --msgbox "\n\Z1User password cannot be empty and must match.\Zn" 7 52
+    done
+    return 0
 }
-
 select_target_disk() {
     set --
     for blk in /sys/block/sd* /sys/block/nvme* /sys/block/vd*; do
@@ -149,132 +168,123 @@ select_target_disk() {
     done
     [ $# -eq 0 ] && { tui --title " Error " --msgbox "\n\Z1No storage drives detected!\Zn" 7 40; return 1; }
     local SEL
-    SEL=$(tui --title " Storage :: Select Drive " \
-        --menu "Choose target drive for KestrelLinux:" 14 60 6 "$@" 3>&1 1>&2 2>&3) || return 1
+    SEL=$(tui --title " Step 4/6 :: Select Drive ($BOOT_MODE) " \
+        --menu "Choose target drive for KestrelLinux 2.9:" 14 60 6 "$@" 3>&1 1>&2 2>&3) || return 1
     TARGET_DISK="$SEL"
+    return 0
 }
 
 step_disks() {
-    select_target_disk || return 0
-    tui --title " Partition Editor " \
-        --yesno "\nSelected drive: \Z4$TARGET_DISK\Zn\n\nLaunch interactive partition editor (cfdisk) now?" 9 54 || return 0
-    clear
-    NCURSES_NO_UTF8_ACS=1 cfdisk "$TARGET_DISK"
-    blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
-    mdev -s
+    select_target_disk || return 1
+    if tui --title " Step 4/6 :: Partition Editor " \
+        --yesno "\nSelected drive: \Z4$TARGET_DISK\Zn\n\nOpen interactive partition editor (cfdisk) now?\n(Select 'No' to use automatic partitioning on the next step)" 10 62; then
+        clear
+        NCURSES_NO_UTF8_ACS=1 cfdisk "$TARGET_DISK"
+        blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
+        mdev -s
+    fi
+    return 0
 }
 
 step_storage() {
-    local MODE
-    MODE=$(tui --title " Storage & Filesystems " \
-        --menu "Configure disk layout, formatting & swap:" 15 68 4 \
-        "auto"   "Auto-partition & format entire drive (${TARGET_DISK:-select drive})" \
-        "format" "Format a partition (ext4 / xfs / btrfs / vfat / swap)" \
-        "manual" "Assign mount points to prepared partitions" \
-        "swap"   "Configure /swapfile size [current: ${SWAP_SIZE}]" 3>&1 1>&2 2>&3) || return 0
+    while true; do
+        local MODE
+        MODE=$(tui --title " Step 5/6 :: Storage & Filesystems ($TARGET_DISK) " \
+            --menu "Choose disk layout and formatting mode:" 15 68 4 \
+            "auto"   "Auto-partition & format entire $TARGET_DISK (Recommended)" \
+            "format" "Format an individual partition (ext4 / xfs / btrfs / vfat / swap)" \
+            "manual" "Assign mount points to already prepared partitions" 3>&1 1>&2 2>&3) || return 1
 
-    case "$MODE" in
-        auto)
-            [ -z "$TARGET_DISK" ] && { select_target_disk || return 0; }
-            local FS
-            FS=$(tui --title " Root Filesystem " \
-                --menu "Choose filesystem for / (Root):" 13 58 3 \
-                "ext4"  "EXT4 - balanced speed & reliability" \
-                "xfs"   "XFS - high throughput journaling FS" \
-                "btrfs" "BTRFS - modern Copy-on-Write FS" 3>&1 1>&2 2>&3) || return 0
-            PART_MODE="auto"
-            ROOT_FS="$FS"
-            ;;
-        format)
-            set --
-            for dev in /dev/sd*[0-9] /dev/nvme*p[0-9]* /dev/vd*[0-9]; do
-                [ -b "$dev" ] || continue
-                local SZ=$(lsblk -dn -o SIZE "$dev" 2>/dev/null | tr -d ' ')
-                local CFS=$(blkid -s TYPE -o value "$dev" 2>/dev/null || echo "raw")
-                set -- "$@" "$dev" "${SZ} | current: ${CFS}"
-            done
-            [ $# -eq 0 ] && { tui --title " Format " --msgbox "\nNo partitions found. Use '4.Disks' first." 7 48; return 0; }
-            local P TFS
-            P=$(tui --title " Format Partition " \
-                --menu "Select partition to format:" 15 60 7 "$@" 3>&1 1>&2 2>&3) || return 0
-            TFS=$(tui --title " Target Filesystem ($P) " \
-                --menu "Select new filesystem:" 14 56 5 \
-                "ext4"  "Linux EXT4" \
-                "xfs"   "Linux XFS" \
-                "btrfs" "Linux BTRFS" \
-                "vfat"  "FAT32 (EFI System Partition)" \
-                "swap"  "Linux Swap" 3>&1 1>&2 2>&3) || return 0
-            tui --title " \Z1Confirm Format\Zn " \
-                --yesno "\n\Z1WARNING: All data on $P will be erased!\Zn\n\nFormat $P as $TFS?" 9 54 || return 0
-            umount "$P" 2>/dev/null || true
-            case "$TFS" in
-                ext4)  mkfs.ext4 -F -q -L KESTREL "$P" ;;
-                xfs)   command -v mkfs.xfs >/dev/null 2>&1 || kespkg install -y xfsprogs >/dev/null 2>&1; mkfs.xfs -f -q -L KESTREL "$P" ;;
-                btrfs) command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install -y btrfs-progs >/dev/null 2>&1; mkfs.btrfs -f -q -L KESTREL "$P" ;;
-                vfat)  mkfs.vfat -F 32 -n EFI "$P" >/dev/null ;;
-                swap)  mkswap -L SWAP "$P" >/dev/null ;;
-            esac
-            tui --title " Done " --msgbox "\n$P formatted as $TFS." 7 40
-            ;;
-        manual)
-            set --
-            for dev in /dev/sd*[0-9] /dev/nvme*p[0-9]* /dev/vd*[0-9]; do
-                [ -b "$dev" ] || continue
-                local SZ=$(lsblk -dn -o SIZE "$dev" 2>/dev/null | tr -d ' ')
-                local CFS=$(blkid -s TYPE -o value "$dev" 2>/dev/null || echo "raw")
-                set -- "$@" "$dev" "${SZ} (${CFS})"
-            done
-            [ $# -eq 0 ] && { tui --title " Manual " --msgbox "\nNo partitions found." 7 38; return 0; }
-            local RP EP
-            RP=$(tui --title " Root Partition (/) " \
-                --menu "Select partition for / (Root):" 14 56 6 "$@" 3>&1 1>&2 2>&3) || return 0
-            if [ "$BOOT_MODE" = "UEFI" ]; then
-                EP=$(tui --title " EFI Partition (/boot/efi) " \
-                    --menu "Select FAT32 EFI partition:" 14 56 6 "$@" 3>&1 1>&2 2>&3) || return 0
-                if [ "$EP" = "$RP" ]; then
-                    tui --title " Error " --msgbox "\n\Z1EFI partition cannot be the same as Root partition!\Zn" 7 56
-                    return 0
+        case "$MODE" in
+            auto)
+                local FS
+                FS=$(tui --title " Step 5/6 :: Root Filesystem " \
+                    --menu "Choose filesystem for / (Root):" 13 58 3 \
+                    "ext4"  "EXT4 - balanced speed & reliability" \
+                    "xfs"   "XFS - high throughput journaling FS" \
+                    "btrfs" "BTRFS - modern Copy-on-Write FS" 3>&1 1>&2 2>&3) || continue
+                PART_MODE="auto"
+                ROOT_FS="$FS"
+                break
+                ;;
+            format)
+                set --
+                for dev in /dev/sd*[0-9] /dev/nvme*p[0-9]* /dev/vd*[0-9]; do
+                    [ -b "$dev" ] || continue
+                    local SZ=$(lsblk -dn -o SIZE "$dev" 2>/dev/null | tr -d ' ')
+                    local CFS=$(blkid -s TYPE -o value "$dev" 2>/dev/null || echo "raw")
+                    set -- "$@" "$dev" "${SZ} | current: ${CFS}"
+                done
+                [ $# -eq 0 ] && { tui --title " Format " --msgbox "\nNo partitions found on $TARGET_DISK." 7 44; continue; }
+                local P TFS
+                P=$(tui --title " Format Partition " \
+                    --menu "Select partition to format:" 15 60 7 "$@" 3>&1 1>&2 2>&3) || continue
+                TFS=$(tui --title " Target Filesystem ($P) " \
+                    --menu "Select new filesystem:" 14 56 5 \
+                    "ext4"  "Linux EXT4" \
+                    "xfs"   "Linux XFS" \
+                    "btrfs" "Linux BTRFS" \
+                    "vfat"  "FAT32 (EFI System Partition)" \
+                    "swap"  "Linux Swap" 3>&1 1>&2 2>&3) || continue
+                tui --title " \Z1Confirm Format\Zn " \
+                    --yesno "\n\Z1WARNING: All data on $P will be erased!\Zn\n\nFormat $P as $TFS?" 9 54 || continue
+                umount "$P" 2>/dev/null || true
+                case "$TFS" in
+                    ext4)  mkfs.ext4 -F -q -L KESTREL "$P" >/dev/null 2>&1 ;;
+                    xfs)   command -v mkfs.xfs >/dev/null 2>&1 || kespkg install -y xfsprogs >/dev/null 2>&1; mkfs.xfs -f -q -L KESTREL "$P" >/dev/null 2>&1 ;;
+                    btrfs) command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install -y btrfs-progs >/dev/null 2>&1; mkfs.btrfs -f -q -L KESTREL "$P" >/dev/null 2>&1 ;;
+                    vfat)  mkfs.vfat -F 32 -n EFI "$P" >/dev/null 2>&1 ;;
+                    swap)  mkswap -L SWAP "$P" >/dev/null 2>&1 ;;
+                esac
+                tui --title " Done " --msgbox "\n$P formatted as $TFS." 7 40
+                ;;
+            manual)
+                set --
+                for dev in /dev/sd*[0-9] /dev/nvme*p[0-9]* /dev/vd*[0-9]; do
+                    [ -b "$dev" ] || continue
+                    local SZ=$(lsblk -dn -o SIZE "$dev" 2>/dev/null | tr -d ' ')
+                    local CFS=$(blkid -s TYPE -o value "$dev" 2>/dev/null || echo "raw")
+                    set -- "$@" "$dev" "${SZ} (${CFS})"
+                done
+                [ $# -eq 0 ] && { tui --title " Manual " --msgbox "\nNo partitions found." 7 38; continue; }
+                local RP EP
+                RP=$(tui --title " Root Partition (/) " \
+                    --menu "Select partition for / (Root):" 14 56 6 "$@" 3>&1 1>&2 2>&3) || continue
+                if [ "$BOOT_MODE" = "UEFI" ]; then
+                    EP=$(tui --title " EFI Partition (/boot/efi) " \
+                        --menu "Select FAT32 EFI partition:" 14 56 6 "$@" 3>&1 1>&2 2>&3) || continue
+                    if [ "$EP" = "$RP" ]; then
+                        tui --title " Error " --msgbox "\n\Z1EFI partition cannot be the same as Root partition!\Zn" 7 56
+                        continue
+                    fi
+                    EFI_PART="$EP"
                 fi
-                EFI_PART="$EP"
-            fi
-            ROOT_PART="$RP"
-            ROOT_FS=$(blkid -s TYPE -o value "$ROOT_PART" 2>/dev/null || echo "ext4")
-            PART_MODE="manual"
-            [ -z "$TARGET_DISK" ] && TARGET_DISK=$(echo "$ROOT_PART" | sed -E 's/p?[0-9]+$//')
-            ;;
-        swap)
-            local SW
-            SW=$(tui --title " Swapfile Size " \
-                --inputbox "\nEnter /swapfile size (e.g. 2G, 4G, or 0 to disable):" 9 54 "$SWAP_SIZE" 3>&1 1>&2 2>&3) || return 0
-            SWAP_SIZE="${SW:-0}"
-            ;;
-    esac
+                ROOT_PART="$RP"
+                ROOT_FS=$(blkid -s TYPE -o value "$ROOT_PART" 2>/dev/null || echo "ext4")
+                PART_MODE="manual"
+                break
+                ;;
+        esac
+    done
+
+    local SW
+    SW=$(tui --title " Step 5/6 :: Swapfile Size " \
+        --inputbox "\nEnter /swapfile size (e.g. 2G, 4G, or 0 to disable):" 9 54 "$SWAP_SIZE" 3>&1 1>&2 2>&3) || return 1
+    SWAP_SIZE="${SW:-0}"
+    return 0
 }
 
 step_services() {
     local SV
-    SV=$(tui --title " Autostart Services " \
-        --checklist "Toggle background services to start on boot:" 12 62 2 \
+    SV=$(tui --title " Step 6/6 :: Autostart Services " \
+        --checklist "Press SPACE to toggle [*] and ENTER to continue:" 12 64 2 \
         "kesweb" "Web Control Panel & File Manager (port 8080)" "$SVC_WEB" \
-        "sshd"   "OpenSSH Remote Server (port 22)" "$SVC_SSH" 3>&1 1>&2 2>&3) || return 0
+        "sshd"   "OpenSSH Remote Server (port 22)" "$SVC_SSH" 3>&1 1>&2 2>&3) || return 1
     echo "$SV" | grep -q "kesweb" && SVC_WEB="ON" || SVC_WEB="OFF"
     echo "$SV" | grep -q "sshd" && SVC_SSH="ON" || SVC_SSH="OFF"
+    return 0
 }
-show_summary_box() {
-    tui --title " Deployment Configuration " \
-        --msgbox "\n  Firmware Mode : $BOOT_MODE\n  Target Drive  : ${TARGET_DISK:-not selected}\n  Storage Mode  : $PART_MODE ($ROOT_FS)\n  Swapfile      : $SWAP_SIZE\n  Hostname      : $NEW_HOST\n  Timezone      : $TZ_NAME\n  Root Password : $([ -n "$ROOT_PASS" ] && echo "configured" || echo "none")\n  Sudo User     : ${NEW_USER:-disabled}\n  Autostart     : web=$SVC_WEB | sshd=$SVC_SSH" 15 54
-}
-
 step_deploy() {
-    if [ -z "$TARGET_DISK" ] && [ "$PART_MODE" = "auto" ]; then
-        tui --title " Missing Drive " --msgbox "\n\Z1Select a target drive in '4.Disks' or '5.Storage' first.\Zn" 7 58
-        return 0
-    fi
-    if [ "$PART_MODE" = "manual" ] && [ -z "$ROOT_PART" ]; then
-        tui --title " Missing Root " --msgbox "\n\Z1Assign a Root (/) partition in '5.Storage' first.\Zn" 7 56
-        return 0
-    fi
-
     local PLAN=""
     if [ "$PART_MODE" = "auto" ]; then
         PLAN="  - Wipe & partition $TARGET_DISK ($BOOT_MODE)\n  - Format Root (/) as $ROOT_FS"
@@ -283,8 +293,8 @@ step_deploy() {
         [ -n "$EFI_PART" ] && PLAN="$PLAN\n  - Mount EFI (/boot/efi): $EFI_PART"
     fi
 
-    tui --title " Ready to Deploy " \
-        --yesno "\nDeployment Plan:\n\n${PLAN}\n  - Hostname: ${NEW_HOST} | Timezone: ${TZ_NAME}\n  - User: ${NEW_USER:-root only} | Swap: ${SWAP_SIZE}\n\n\Z1WARNING: Target partitions will be overwritten!\Zn\n\nStart deployment now?" 15 64 || return 0
+    tui --title " Ready to Deploy KestrelLinux 2.9 " \
+        --yesno "\nDeployment Summary:\n\n${PLAN}\n  - Hostname : ${NEW_HOST} | Timezone : ${TZ_NAME}\n  - User     : ${NEW_USER:-root only} | Swap : ${SWAP_SIZE}\n  - Services : web=${SVC_WEB} | sshd=${SVC_SSH}\n\n\Z1WARNING: Target partitions will be overwritten!\Zn\n\nStart installation now?" 16 64 || return 1
 
     (
         echo "5"
@@ -292,7 +302,7 @@ step_deploy() {
         echo "Preparing partitions and filesystems..."
         echo "XXX"
 
-        umount -R /mnt/target 2>/dev/null || true
+        umount -R /mnt/target >/dev/null 2>&1 || true
         PART_PREFIX="$TARGET_DISK"
         echo "$TARGET_DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${TARGET_DISK}p"
 
@@ -302,14 +312,14 @@ step_deploy() {
                 EFI_PART="${PART_PREFIX}1"
                 ROOT_PART="${PART_PREFIX}2"
                 printf 'label: gpt\nsize=256M, type=U\ntype=L\n' | sfdisk --force "$TARGET_DISK" >/dev/null 2>&1
-                blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
-                mdev -s; sleep 1
+                blockdev --rereadpt "$TARGET_DISK" >/dev/null 2>&1 || true
+                mdev -s >/dev/null 2>&1; sleep 1
                 mkfs.vfat -F 32 -n EFI "$EFI_PART" >/dev/null 2>&1
             else
                 ROOT_PART="${PART_PREFIX}1"
                 printf 'label: dos\ntype=83, bootable\n' | sfdisk --force "$TARGET_DISK" >/dev/null 2>&1
-                blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
-                mdev -s; sleep 1
+                blockdev --rereadpt "$TARGET_DISK" >/dev/null 2>&1 || true
+                mdev -s >/dev/null 2>&1; sleep 1
             fi
 
             case "$ROOT_FS" in
@@ -324,12 +334,12 @@ step_deploy() {
         echo "Mounting target filesystems..."
         echo "XXX"
 
-        ROOT_UUID=$(blkid "$ROOT_PART" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
-        mkdir -p /mnt/target
-        mount "$ROOT_PART" /mnt/target
+        ROOT_UUID=$(blkid "$ROOT_PART" 2>/dev/null | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
+        mkdir -p /mnt/target >/dev/null 2>&1
+        mount "$ROOT_PART" /mnt/target >/dev/null 2>&1
         if [ "$BOOT_MODE" = "UEFI" ] && [ -n "$EFI_PART" ]; then
-            mkdir -p /mnt/target/boot/efi
-            mount "$EFI_PART" /mnt/target/boot/efi
+            mkdir -p /mnt/target/boot/efi >/dev/null 2>&1
+            mount "$EFI_PART" /mnt/target/boot/efi >/dev/null 2>&1
         fi
 
         echo "35"
@@ -337,29 +347,29 @@ step_deploy() {
         echo "Transferring KestrelLinux 2.9 system image..."
         echo "XXX"
 
-        mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home
-        chmod 1777 /mnt/target/tmp
+        mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home >/dev/null 2>&1
+        chmod 1777 /mnt/target/tmp >/dev/null 2>&1
 
         for dir in bin sbin etc lib root usr var; do
-            [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
+            [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/ >/dev/null 2>&1
         done
-        rm -f /mnt/target/usr/bin/kesinst
+        rm -f /mnt/target/usr/bin/kesinst >/dev/null 2>&1
 
-        mkdir -p /mnt/media
+        mkdir -p /mnt/media >/dev/null 2>&1
         for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdb /dev/sdc; do
             if [ -b "$dev" ] && [ "$dev" != "$TARGET_DISK" ] && [ "$dev" != "$ROOT_PART" ]; then
-                if mount -o ro "$dev" /mnt/media 2>/dev/null; then
+                if mount -o ro "$dev" /mnt/media >/dev/null 2>&1; then
                     if [ -f /mnt/media/boot/vmlinuz ]; then
-                        cp /mnt/media/boot/vmlinuz /mnt/target/boot/vmlinuz-6.8
-                        cp /mnt/media/boot/initrd.img /mnt/target/boot/initramfs-6.8.img
-                        umount /mnt/media
+                        cp /mnt/media/boot/vmlinuz /mnt/target/boot/vmlinuz-6.8 >/dev/null 2>&1
+                        cp /mnt/media/boot/initrd.img /mnt/target/boot/initramfs-6.8.img >/dev/null 2>&1
+                        umount /mnt/media >/dev/null 2>&1
                         break
                     fi
-                    umount /mnt/media
+                    umount /mnt/media >/dev/null 2>&1
                 fi
             fi
         done
-        rmdir /mnt/media 2>/dev/null || true
+        rmdir /mnt/media >/dev/null 2>&1 || true
 
         echo "55"
         echo "XXX"
@@ -377,29 +387,29 @@ step_deploy() {
                 else { sub(/M(B)?$/, "", val); print int(val); }
             }')
             if [ "$SWAP_MB" -gt 0 ] 2>/dev/null; then
-                dd if=/dev/zero of=/mnt/target/swapfile bs=1M count="$SWAP_MB" status=none
-                chmod 600 /mnt/target/swapfile
+                dd if=/dev/zero of=/mnt/target/swapfile bs=1M count="$SWAP_MB" >/dev/null 2>&1
+                chmod 600 /mnt/target/swapfile >/dev/null 2>&1
                 mkswap /mnt/target/swapfile >/dev/null 2>&1
                 echo "/swapfile none swap sw 0 0" >> /mnt/target/etc/fstab
             fi
         fi
 
         echo "$TZ_NAME" > /mnt/target/etc/timezone
-        [ -f "/usr/share/zoneinfo/$TZ_NAME" ] && cp -f "/usr/share/zoneinfo/$TZ_NAME" /mnt/target/etc/localtime
-        sed -i '/^export TZ=/d' /mnt/target/etc/profile 2>/dev/null || true
+        [ -f "/usr/share/zoneinfo/$TZ_NAME" ] && cp -f "/usr/share/zoneinfo/$TZ_NAME" /mnt/target/etc/localtime >/dev/null 2>&1
+        sed -i '/^export TZ=/d' /mnt/target/etc/profile >/dev/null 2>&1 || true
         echo "export TZ=\"$TZ_NAME\"" >> /mnt/target/etc/profile
 
         if [ -n "$NEW_USER" ] || [ -n "$ROOT_PASS" ]; then
             sed -i 's|^tty1::respawn:-/bin/sh|tty1::respawn:/sbin/getty 38400 tty1|' /mnt/target/etc/inittab
         fi
 
-        mount --bind /dev /mnt/target/dev
-        mount --bind /proc /mnt/target/proc
-        mount --bind /sys /mnt/target/sys
-        cp /etc/resolv.conf /mnt/target/etc/resolv.conf
+        mount --bind /dev /mnt/target/dev >/dev/null 2>&1
+        mount --bind /proc /mnt/target/proc >/dev/null 2>&1
+        mount --bind /sys /mnt/target/sys >/dev/null 2>&1
+        cp /etc/resolv.conf /mnt/target/etc/resolv.conf >/dev/null 2>&1
 
         [ ! -f /mnt/target/etc/shadow ] && echo "root::0:0:99999:7:::" > /mnt/target/etc/shadow && chmod 600 /mnt/target/etc/shadow
-        [ -n "$ROOT_PASS" ] && echo "root:${ROOT_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
+        [ -n "$ROOT_PASS" ] && echo "root:${ROOT_PASS}" | chroot /mnt/target /usr/sbin/chpasswd >/dev/null 2>&1
 
         echo "72"
         echo "XXX"
@@ -415,14 +425,14 @@ step_deploy() {
         chroot /mnt/target /usr/bin/kespkg install -y $PKGS >/dev/null 2>&1
 
         if [ -n "$NEW_USER" ]; then
-            chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER"
-            echo "${NEW_USER}:${USER_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
+            chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER" >/dev/null 2>&1
+            echo "${NEW_USER}:${USER_PASS}" | chroot /mnt/target /usr/sbin/chpasswd >/dev/null 2>&1
             for grp in wheel audio video input netdev; do
-                chroot /mnt/target /usr/sbin/addgroup "$NEW_USER" "$grp" 2>/dev/null || true
+                chroot /mnt/target /usr/sbin/addgroup "$NEW_USER" "$grp" >/dev/null 2>&1 || true
             done
-            mkdir -p /mnt/target/etc/sudoers.d
+            mkdir -p /mnt/target/etc/sudoers.d >/dev/null 2>&1
             echo "%wheel ALL=(ALL:ALL) ALL" > /mnt/target/etc/sudoers.d/wheel
-            chmod 0440 /mnt/target/etc/sudoers.d/wheel
+            chmod 0440 /mnt/target/etc/sudoers.d/wheel >/dev/null 2>&1
         fi
 
         [ "$SVC_WEB" = "ON" ] && chroot /mnt/target /usr/bin/kessvc enable kesweb >/dev/null 2>&1 || true
@@ -433,7 +443,7 @@ step_deploy() {
         echo "Installing GRUB2 bootloader ($BOOT_MODE)..."
         echo "XXX"
 
-        mkdir -p /mnt/target/etc/default
+        mkdir -p /mnt/target/etc/default >/dev/null 2>&1
         cat << EOF > /mnt/target/etc/default/grub
 GRUB_TIMEOUT=3
 GRUB_DISTRIBUTOR="KestrelLinux"
@@ -449,56 +459,35 @@ EOF
         fi
         chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1
 
-        [ "$BOOT_MODE" = "UEFI" ] && [ -n "$EFI_PART" ] && umount /mnt/target/boot/efi 2>/dev/null || true
-        umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target 2>/dev/null || true
-        rmdir /mnt/target 2>/dev/null || true
-        sync
+        [ "$BOOT_MODE" = "UEFI" ] && [ -n "$EFI_PART" ] && umount /mnt/target/boot/efi >/dev/null 2>&1 || true
+        umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target >/dev/null 2>&1 || true
+        rmdir /mnt/target >/dev/null 2>&1 || true
+        sync >/dev/null 2>&1
 
         echo "100"
         echo "XXX"
         echo "Deployment finished!"
         echo "XXX"
         sleep 1
-    ) | tui --title " Deploying KestrelLinux 2.9 " --gauge "Initializing..." 8 64 0
+    ) >/dev/null 2>&1 | tui --title " Deploying KestrelLinux 2.9 " --gauge "Initializing..." 8 64 0
 
+    rm -f "$DIALOGRC"
     tui --title " Complete " \
         --yesno "\nKestrelLinux 2.9 is ready!\n\nRemove installation media and reboot now?" 9 52 && reboot -f
 }
 
 ensure_deps
 
+# Sequential wizard flow: Step 1 -> Step 2 -> Step 3 -> Step 4 -> Step 5 -> Step 6 -> Deploy
 while true; do
-    CHOICE=$(tui --title " KestrelLinux 2.9 Setup " \
-        --extra-button --extra-label "Summary" \
-        --cancel-label "Quit" \
-        --menu "Firmware: ${BOOT_MODE} | Configure any section below and select Deploy:" 18 74 8 \
-        "1.Network"  "Configure Wi-Fi or Ethernet (kesnet)" \
-        "2.Identity" "Hostname [${NEW_HOST}] & Timezone [${TZ_NAME}]" \
-        "3.Accounts" "Root password & sudo user [${NEW_USER:-none}]" \
-        "4.Disks"    "Select drive [${TARGET_DISK:-none}] & partition (cfdisk)" \
-        "5.Storage"  "Layout [${PART_MODE}/${ROOT_FS}], format & swap [${SWAP_SIZE}]" \
-        "6.Services" "Autostart services [web:${SVC_WEB} sshd:${SVC_SSH}]" \
-        "7.Deploy"   "Write KestrelLinux 2.9 to disk" \
-        "8.Quit"     "Return to shell" 3>&1 1>&2 2>&3)
-    RET=$?
-
-    if [ $RET -eq 3 ]; then
-        show_summary_box
-        continue
-    elif [ $RET -ne 0 ]; then
-        break
-    fi
-
-    case "$CHOICE" in
-        1.Network)  step_network ;;
-        2.Identity) step_identity ;;
-        3.Accounts) step_accounts ;;
-        4.Disks)    step_disks ;;
-        5.Storage)  step_storage ;;
-        6.Services) step_services ;;
-        7.Deploy)   step_deploy ;;
-        8.Quit)     break ;;
-    esac
+    step_network
+    step_identity || break
+    step_accounts || continue
+    step_disks    || continue
+    step_storage  || continue
+    step_services || continue
+    step_deploy   && break
 done
 
+rm -f "$DIALOGRC"
 clear

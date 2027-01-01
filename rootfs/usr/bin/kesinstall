@@ -302,9 +302,12 @@ if [ -n "$ROOT_PASS" ]; then
 fi
 
 if [ "$KEYMAP_MODE" = "ru" ]; then
-    chroot /mnt/target /usr/bin/kespkg install kbd-bkeymaps
-    RU_BMAP=$(find /mnt/target/usr/share/bkeymaps -name "ru*.bmap.gz" | head -n 1)
+    chroot /mnt/target /usr/bin/kespkg install kbd-bkeymaps terminus-font
+    RU_BMAP=$(find /mnt/target/usr/share/bkeymaps -name "ruwin_ct_sh-UTF-8.bmap.gz" -o -name "ru-ms.bmap.gz" | head -n 1)
+    [ -z "$RU_BMAP" ] && RU_BMAP=$(find /mnt/target/usr/share/bkeymaps -name "ru*.bmap.gz" | head -n 1)
     [ -n "$RU_BMAP" ] && zcat "$RU_BMAP" > /mnt/target/etc/keymap.bmap
+    RUS_FONT=$(find /mnt/target/usr/share/consolefonts -name "ter-u16n.psf.gz" | head -n 1)
+    [ -n "$RUS_FONT" ] && cp "$RUS_FONT" /mnt/target/etc/consolefont.psf.gz
 fi
 
 PKGS_TO_INSTALL="tzdata"

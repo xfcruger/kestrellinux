@@ -7,8 +7,10 @@ fi
 
 export TERMINFO=/etc/terminfo
 [ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
+export NCURSES_NO_UTF8_ACS=1
+printf "\033%%G" 2>/dev/null || true
 
-BACKTITLE="KestrelLinux 2.8 installation -- https://github.com/xfcruger/kestrellinux"
+BACKTITLE="[ KestrelLinux 2.8 ] :: System Deployment & Disk Utility"
 UI="dialog --ascii-lines --colors --backtitle"
 
 ensure_deps() {
@@ -31,7 +33,7 @@ ensure_deps() {
     fi
 
     if [ -n "$NEED" ]; then
-        printf "\033[1;36m::\033[0m installing installer components:%s\n" "$NEED"
+        printf "\033[1;36m::\033[0m installing setup utilities:%s\n" "$NEED"
         kespkg install $NEED
     fi
 }
@@ -43,38 +45,30 @@ EFI_PART=""
 ROOT_FS="ext4"
 NEW_HOST="kestrellinux"
 ROOT_PASS=""
-NEW_USER="user"
+NEW_USER=""
 USER_PASS=""
-TZ_NAME="Asia/Yakutsk"
-PROF_CHOICE="standard"
+TZ_NAME="UTC"
 SVC_WEB="OFF"
 SVC_SSH="OFF"
 SWAP_SIZE="2G"
 
-welcome_screen() {
-    $UI "$BACKTITLE" --title "\Z1 Enter the Kestrel ... \Zn" \
-        --msgbox "\nWelcome to the KestrelLinux 2.8 installation. A fast, minimalist Linux distribution built from scratch using the Linux 6.8 kernel, BusyBox, and musl libc.\n\nUse UP and DOWN keys to navigate menus, SPACE to toggle options, TAB to switch buttons, and ENTER to select.\n\nBoot mode detected: \Z4${BOOT_MODE}\Zn" 14 68
-}
-menu_network() {
+step_network() {
     if command -v kesnet >/dev/null 2>&1; then
         kesnet
     else
-        $UI "$BACKTITLE" --title "Network" --msgbox "kesnet utility not found." 7 40
+        $UI "$BACKTITLE" --title " Network " --msgbox "\nkesnet utility is not available." 7 42
     fi
 }
 
-menu_hostname() {
-    local VAL
-    VAL=$($UI "$BACKTITLE" --title "Hostname" \
-        --inputbox "\nEnter the hostname for this system:" 10 52 "$NEW_HOST" 3>&1 1>&2 2>&3) || return 0
-    [ -n "$VAL" ] && NEW_HOST="$VAL"
-}
+step_identity() {
+    local H Q
+    H=$($UI "$BACKTITLE" --title " System Identity :: Hostname " \
+        --inputbox "\nEnter machine hostname:" 9 48 "$NEW_HOST" 3>&1 1>&2 2>&3) || return 0
+    [ -n "$H" ] && NEW_HOST="$H"
 
-menu_timezone() {
     [ -d /usr/share/zoneinfo/Europe ] || kespkg install tzdata >/dev/null 2>&1
-    local Q
-    Q=$($UI "$BACKTITLE" --title "Timezone" \
-        --inputbox "\nEnter city or region name (e.g. Yakutsk, Moscow, Europe, UTC):" 10 60 "Yakutsk" 3>&1 1>&2 2>&3) || return 0
+    Q=$($UI "$BACKTITLE" --title " System Identity :: Timezone " \
+        --inputbox "\nEnter city or region name (or UTC):" 9 52 "" 3>&1 1>&2 2>&3) || return 0
     [ -z "$Q" ] && return 0
     if [ "$Q" = "UTC" ] || [ "$Q" = "utc" ]; then
         TZ_NAME="UTC"
@@ -82,102 +76,99 @@ menu_timezone() {
     fi
     local MATCHES=$(cd /usr/share/zoneinfo && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$Q" | sort || true)
     if [ -z "$MATCHES" ]; then
-        $UI "$BACKTITLE" --title "Timezone" --msgbox "No timezone matching '$Q' found." 7 48
+        $UI "$BACKTITLE" --title " Timezone " --msgbox "\nNo timezone found for '$Q'." 7 44
         return 0
     fi
     set --
     for m in $MATCHES; do
-        set -- "$@" "$m" "IANA Timezone"
+        set -- "$@" "$m" "Zone"
     done
     local SEL
-    SEL=$($UI "$BACKTITLE" --title "Select Timezone" \
-        --menu "Use UP and DOWN keys to navigate menus." 16 58 8 "$@" 3>&1 1>&2 2>&3) && TZ_NAME="$SEL"
+    SEL=$($UI "$BACKTITLE" --title " Select Timezone " \
+        --menu "Choose your local timezone:" 15 54 8 "$@" 3>&1 1>&2 2>&3) && TZ_NAME="$SEL"
 }
-
-menu_rootpass() {
-    local P1 P2
-    P1=$($UI "$BACKTITLE" --title "RootPassword" \
-        --insecure --passwordbox "\nEnter new password for 'root' (leave empty for passwordless):" 10 58 3>&1 1>&2 2>&3) || return 0
+step_accounts() {
+    local P1 P2 U UP1 UP2
+    P1=$($UI "$BACKTITLE" --title " Accounts :: Root Password " \
+        --insecure --passwordbox "\nSet 'root' password (leave empty for none):" 9 54 3>&1 1>&2 2>&3) || return 0
     if [ -z "$P1" ]; then
         ROOT_PASS=""
-        return 0
-    fi
-    P2=$($UI "$BACKTITLE" --title "RootPassword" \
-        --insecure --passwordbox "\nRetype password for 'root':" 10 52 3>&1 1>&2 2>&3) || return 0
-    if [ "$P1" = "$P2" ]; then
-        ROOT_PASS="$P1"
     else
-        $UI "$BACKTITLE" --title "Error" --msgbox "\Z1Passwords do not match!\Zn" 7 40
+        P2=$($UI "$BACKTITLE" --title " Accounts :: Confirm Root " \
+            --insecure --passwordbox "\nConfirm 'root' password:" 9 48 3>&1 1>&2 2>&3) || return 0
+        if [ "$P1" = "$P2" ]; then
+            ROOT_PASS="$P1"
+        else
+            $UI "$BACKTITLE" --title " Error " --msgbox "\n\Z1Root passwords did not match.\Zn" 7 42
+            return 0
+        fi
     fi
-}
 
-menu_useraccount() {
-    local U P1 P2
-    U=$($UI "$BACKTITLE" --title "UserAccount" \
-        --inputbox "\nEnter primary sudo username (leave empty to disable):" 10 56 "$NEW_USER" 3>&1 1>&2 2>&3) || return 0
+    U=$($UI "$BACKTITLE" --title " Accounts :: Sudo User " \
+        --inputbox "\nRegular user login (leave empty to skip):" 9 52 "$NEW_USER" 3>&1 1>&2 2>&3) || return 0
     if [ -z "$U" ]; then
         NEW_USER=""
         USER_PASS=""
         return 0
     fi
-    P1=$($UI "$BACKTITLE" --title "UserAccount ($U)" \
-        --insecure --passwordbox "\nEnter password for user '$U':" 10 50 3>&1 1>&2 2>&3) || return 0
-    P2=$($UI "$BACKTITLE" --title "UserAccount ($U)" \
-        --insecure --passwordbox "\nRetype password for user '$U':" 10 50 3>&1 1>&2 2>&3) || return 0
-    if [ -n "$P1" ] && [ "$P1" = "$P2" ]; then
+
+    UP1=$($UI "$BACKTITLE" --title " Accounts :: Password for $U " \
+        --insecure --passwordbox "\nSet password for '$U':" 9 48 3>&1 1>&2 2>&3) || return 0
+    UP2=$($UI "$BACKTITLE" --title " Accounts :: Confirm $U " \
+        --insecure --passwordbox "\nConfirm password for '$U':" 9 48 3>&1 1>&2 2>&3) || return 0
+    if [ -n "$UP1" ] && [ "$UP1" = "$UP2" ]; then
         NEW_USER="$U"
-        USER_PASS="$P1"
+        USER_PASS="$UP1"
     else
-        $UI "$BACKTITLE" --title "Error" --msgbox "\Z1Password cannot be empty and must match!\Zn" 7 50
+        $UI "$BACKTITLE" --title " Error " --msgbox "\n\Z1User password cannot be empty and must match.\Zn" 7 50
     fi
 }
 
-select_disk_dialog() {
+select_target_disk() {
     set --
     for blk in /sys/block/sd* /sys/block/nvme* /sys/block/vd*; do
         [ -d "$blk" ] || continue
         local DNAME="/dev/$(basename "$blk")"
         local SECT=$(cat "$blk/size" 2>/dev/null || echo 0)
         local GB=$((SECT * 512 / 1024 / 1024 / 1024))
-        local MOD=$(cat "$blk/device/model" 2>/dev/null | tr -s ' ' || echo "Disk")
+        local MOD=$(cat "$blk/device/model" 2>/dev/null | tr -s ' ' || echo "Drive")
         set -- "$@" "$DNAME" "${GB} GB - ${MOD}"
     done
-    [ $# -eq 0 ] && { $UI "$BACKTITLE" --title "Error" --msgbox "\Z1No block devices found!\Zn" 7 40; return 1; }
+    [ $# -eq 0 ] && { $UI "$BACKTITLE" --title " Error " --msgbox "\n\Z1No storage drives detected!\Zn" 7 40; return 1; }
     local SEL
-    SEL=$($UI "$BACKTITLE" --title "Select Target Disk" \
-        --menu "Use UP and DOWN keys to navigate menus." 15 62 6 "$@" 3>&1 1>&2 2>&3) || return 1
+    SEL=$($UI "$BACKTITLE" --title " Storage :: Select Drive " \
+        --menu "Choose target drive for KestrelLinux:" 14 60 6 "$@" 3>&1 1>&2 2>&3) || return 1
     TARGET_DISK="$SEL"
 }
 
-menu_bootloader() {
-    select_disk_dialog || return 0
-}
-
-menu_partition() {
-    [ -z "$TARGET_DISK" ] && { select_disk_dialog || return 0; }
+step_disks() {
+    select_target_disk || return 0
+    $UI "$BACKTITLE" --title " Partition Editor " \
+        --yesno "\nSelected drive: \Z4$TARGET_DISK\Zn\n\nLaunch interactive partition editor (cfdisk) now?" 9 54 || return 0
     clear
-    cfdisk "$TARGET_DISK"
+    NCURSES_NO_UTF8_ACS=1 cfdisk "$TARGET_DISK"
     blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
     mdev -s
 }
 
-menu_filesystems() {
+step_storage() {
     local MODE
-    MODE=$($UI "$BACKTITLE" --title "Filesystems" \
-        --menu "Choose disk layout & formatting mode:" 14 66 4 \
-        "auto"   "Auto-partition & format entire disk (${TARGET_DISK:-select disk})" \
-        "format" "Format an individual partition (ext4 / xfs / btrfs / vfat / swap)" \
-        "manual" "Assign mount points to existing partitions" 3>&1 1>&2 2>&3) || return 0
+    MODE=$($UI "$BACKTITLE" --title " Storage & Filesystems " \
+        --menu "Configure disk layout, formatting & swap:" 15 68 4 \
+        "auto"   "Auto-partition & format entire drive (${TARGET_DISK:-select drive})" \
+        "format" "Format a partition (ext4 / xfs / btrfs / vfat / swap)" \
+        "manual" "Assign mount points to prepared partitions" \
+        "swap"   "Configure /swapfile size [current: ${SWAP_SIZE}]" 3>&1 1>&2 2>&3) || return 0
 
     case "$MODE" in
         auto)
-            [ -z "$TARGET_DISK" ] && { select_disk_dialog || return 0; }
+            [ -z "$TARGET_DISK" ] && { select_target_disk || return 0; }
             local FS
-            FS=$($UI "$BACKTITLE" --title "Root Filesystem" \
-                --menu "Select filesystem type for root (/):" 13 60 3 \
-                "ext4"  "EXT4 - standard Linux journaling filesystem" \
-                "xfs"   "XFS - high-performance 64-bit filesystem" \
-                "btrfs" "BTRFS - modern Copy-on-Write filesystem" 3>&1 1>&2 2>&3) || return 0
+            FS=$($UI "$BACKTITLE" --title " Root Filesystem " \
+                --menu "Choose filesystem for / (Root):" 13 58 3 \
+                "ext4"  "EXT4 - balanced speed & reliability" \
+                "xfs"   "XFS - high throughput journaling FS" \
+                "btrfs" "BTRFS - modern Copy-on-Write FS" 3>&1 1>&2 2>&3) || return 0
             PART_MODE="auto"
             ROOT_FS="$FS"
             ;;
@@ -187,21 +178,21 @@ menu_filesystems() {
                 [ -b "$dev" ] || continue
                 local SZ=$(lsblk -dn -o SIZE "$dev" 2>/dev/null | tr -d ' ')
                 local CFS=$(blkid -s TYPE -o value "$dev" 2>/dev/null || echo "raw")
-                set -- "$@" "$dev" "${SZ} | current fs: ${CFS}"
+                set -- "$@" "$dev" "${SZ} | current: ${CFS}"
             done
-            [ $# -eq 0 ] && { $UI "$BACKTITLE" --title "Format" --msgbox "No partitions found. Run 'Partition' first." 7 50; return 0; }
+            [ $# -eq 0 ] && { $UI "$BACKTITLE" --title " Format " --msgbox "\nNo partitions found. Use '4.Disks' first." 7 48; return 0; }
             local P TFS
-            P=$($UI "$BACKTITLE" --title "Format Partition" \
-                --menu "Select partition to format:" 15 62 7 "$@" 3>&1 1>&2 2>&3) || return 0
-            TFS=$($UI "$BACKTITLE" --title "Target Filesystem ($P)" \
-                --menu "Select new filesystem:" 14 58 5 \
+            P=$($UI "$BACKTITLE" --title " Format Partition " \
+                --menu "Select partition to format:" 15 60 7 "$@" 3>&1 1>&2 2>&3) || return 0
+            TFS=$($UI "$BACKTITLE" --title " Target Filesystem ($P) " \
+                --menu "Select new filesystem:" 14 56 5 \
                 "ext4"  "Linux EXT4" \
                 "xfs"   "Linux XFS" \
                 "btrfs" "Linux BTRFS" \
                 "vfat"  "FAT32 (EFI System Partition)" \
                 "swap"  "Linux Swap" 3>&1 1>&2 2>&3) || return 0
-            $UI "$BACKTITLE" --title "\Z1 WARNING \Zn" \
-                --yesno "\n\Z1WARNING: data on $P will be COMPLETELY DESTROYED!\Zn\n\nDo you want to create a new $TFS filesystem on $P?" 9 62 || return 0
+            $UI "$BACKTITLE" --title " \Z1Confirm Format\Zn " \
+                --yesno "\n\Z1WARNING: All data on $P will be erased!\Zn\n\nFormat $P as $TFS?" 9 54 || return 0
             umount "$P" 2>/dev/null || true
             case "$TFS" in
                 ext4)  mkfs.ext4 -F -q -L KESTREL "$P" ;;
@@ -210,7 +201,7 @@ menu_filesystems() {
                 vfat)  mkfs.vfat -F 32 -n EFI "$P" >/dev/null ;;
                 swap)  mkswap -L SWAP "$P" >/dev/null ;;
             esac
-            $UI "$BACKTITLE" --title "Filesystems" --msgbox "$P formatted as $TFS." 7 42
+            $UI "$BACKTITLE" --title " Done " --msgbox "\n$P formatted as $TFS." 7 40
             ;;
         manual)
             set --
@@ -220,13 +211,13 @@ menu_filesystems() {
                 local CFS=$(blkid -s TYPE -o value "$dev" 2>/dev/null || echo "raw")
                 set -- "$@" "$dev" "${SZ} (${CFS})"
             done
-            [ $# -eq 0 ] && { $UI "$BACKTITLE" --title "Manual" --msgbox "No partitions found." 7 38; return 0; }
+            [ $# -eq 0 ] && { $UI "$BACKTITLE" --title " Manual " --msgbox "\nNo partitions found." 7 38; return 0; }
             local RP EP
-            RP=$($UI "$BACKTITLE" --title "Root Partition (/)" \
-                --menu "Select partition to mount on / :" 14 58 6 "$@" 3>&1 1>&2 2>&3) || return 0
+            RP=$($UI "$BACKTITLE" --title " Root Partition (/) " \
+                --menu "Select partition for / (Root):" 14 56 6 "$@" 3>&1 1>&2 2>&3) || return 0
             if [ "$BOOT_MODE" = "UEFI" ]; then
-                EP=$($UI "$BACKTITLE" --title "EFI Partition (/boot/efi)" \
-                    --menu "Select FAT32 EFI partition:" 14 58 6 "$@" 3>&1 1>&2 2>&3) || return 0
+                EP=$($UI "$BACKTITLE" --title " EFI Partition (/boot/efi) " \
+                    --menu "Select FAT32 EFI partition:" 14 56 6 "$@" 3>&1 1>&2 2>&3) || return 0
                 EFI_PART="$EP"
             fi
             ROOT_PART="$RP"
@@ -234,59 +225,55 @@ menu_filesystems() {
             PART_MODE="manual"
             [ -z "$TARGET_DISK" ] && TARGET_DISK=$(echo "$ROOT_PART" | sed -E 's/p?[0-9]+$//')
             ;;
+        swap)
+            local SW
+            SW=$($UI "$BACKTITLE" --title " Swapfile Size " \
+                --inputbox "\nEnter /swapfile size (e.g. 2G, 4G, or 0 to disable):" 9 54 "$SWAP_SIZE" 3>&1 1>&2 2>&3) || return 0
+            SWAP_SIZE="${SW:-0}"
+            ;;
     esac
 }
 
-menu_packages() {
-    local PR SW SV
-    PR=$($UI "$BACKTITLE" --title "Software Profile" \
-        --menu "Select package bundle to install:" 13 64 3 \
-        "standard"  "Standard CLI (fastfetch, curl, nano, htop, git)" \
-        "developer" "Developer (Standard + gcc, make, musl-dev, python3)" \
-        "minimal"   "Minimal (Base system + tzdata + sudo only)" 3>&1 1>&2 2>&3) || return 0
-    PROF_CHOICE="$PR"
-
-    SV=$($UI "$BACKTITLE" --title "Background Services" \
-        --checklist "Space to toggle services enabled at boot:" 12 62 2 \
+step_services() {
+    local SV
+    SV=$($UI "$BACKTITLE" --title " Autostart Services " \
+        --checklist "Toggle background services to start on boot:" 12 62 2 \
         "kesweb" "Web Control Panel & File Manager (port 8080)" "$SVC_WEB" \
         "sshd"   "OpenSSH Remote Server (port 22)" "$SVC_SSH" 3>&1 1>&2 2>&3) || return 0
     echo "$SV" | grep -q "kesweb" && SVC_WEB="ON" || SVC_WEB="OFF"
     echo "$SV" | grep -q "sshd" && SVC_SSH="ON" || SVC_SSH="OFF"
-
-    SW=$($UI "$BACKTITLE" --title "Swapfile" \
-        --inputbox "\nEnter /swapfile size (e.g. 2G, 4G, or 0 to disable):" 10 54 "$SWAP_SIZE" 3>&1 1>&2 2>&3) || return 0
-    SWAP_SIZE="${SW:-0}"
-}
-show_settings() {
-    $UI "$BACKTITLE" --title "Saved Installation Settings" \
-        --msgbox "\n  Boot Mode    : $BOOT_MODE\n  Target Disk  : ${TARGET_DISK:-not selected}\n  Layout Mode  : $PART_MODE ($ROOT_FS)\n  Hostname     : $NEW_HOST\n  Timezone     : $TZ_NAME\n  Root Pass    : $([ -n "$ROOT_PASS" ] && echo "set" || echo "empty")\n  User Account : ${NEW_USER:-none}\n  Profile      : $PROF_CHOICE\n  Services     : web=$SVC_WEB, sshd=$SVC_SSH\n  Swapfile     : $SWAP_SIZE" 16 56
 }
 
-execute_install() {
+show_summary_box() {
+    $UI "$BACKTITLE" --title " Deployment Configuration " \
+        --msgbox "\n  Firmware Mode : $BOOT_MODE\n  Target Drive  : ${TARGET_DISK:-not selected}\n  Storage Mode  : $PART_MODE ($ROOT_FS)\n  Swapfile      : $SWAP_SIZE\n  Hostname      : $NEW_HOST\n  Timezone      : $TZ_NAME\n  Root Password : $([ -n "$ROOT_PASS" ] && echo "configured" || echo "none")\n  Sudo User     : ${NEW_USER:-disabled}\n  Autostart     : web=$SVC_WEB | sshd=$SVC_SSH" 15 54
+}
+
+step_deploy() {
     if [ -z "$TARGET_DISK" ] && [ "$PART_MODE" = "auto" ]; then
-        $UI "$BACKTITLE" --title "Error" --msgbox "\Z1Please select a target disk in 'BootLoader' or 'Filesystems' first!\Zn" 8 56
+        $UI "$BACKTITLE" --title " Missing Drive " --msgbox "\n\Z1Select a target drive in '4.Disks' or '5.Storage' first.\Zn" 7 58
         return 0
     fi
     if [ "$PART_MODE" = "manual" ] && [ -z "$ROOT_PART" ]; then
-        $UI "$BACKTITLE" --title "Error" --msgbox "\Z1Please assign a Root (/) partition in 'Filesystems' first!\Zn" 8 56
+        $UI "$BACKTITLE" --title " Missing Root " --msgbox "\n\Z1Assign a Root (/) partition in '5.Storage' first.\Zn" 7 56
         return 0
     fi
 
-    local OPS_TEXT=""
+    local PLAN=""
     if [ "$PART_MODE" = "auto" ]; then
-        OPS_TEXT="  NEW PARTITION TABLE on $TARGET_DISK ($BOOT_MODE)\n  NEW FILESYSTEM: Root (/) formatted as $ROOT_FS"
+        PLAN="  - Wipe & partition $TARGET_DISK ($BOOT_MODE)\n  - Format Root (/) as $ROOT_FS"
     else
-        OPS_TEXT="  MOUNT Root (/): $ROOT_PART ($ROOT_FS)"
-        [ -n "$EFI_PART" ] && OPS_TEXT="$OPS_TEXT\n  MOUNT EFI (/boot/efi): $EFI_PART"
+        PLAN="  - Mount Root (/): $ROOT_PART ($ROOT_FS)"
+        [ -n "$EFI_PART" ] && PLAN="$PLAN\n  - Mount EFI (/boot/efi): $EFI_PART"
     fi
 
-    $UI "$BACKTITLE" --title "Confirm Installation" \
-        --yesno "\nThe following operations will be executed:\n\n${OPS_TEXT}\n  HOSTNAME: ${NEW_HOST} | TIMEZONE: ${TZ_NAME}\n  USER: ${NEW_USER:-root only} | PROFILE: ${PROF_CHOICE}\n\n\Z1WARNING: data on partitions will be COMPLETELY DESTROYED for new filesystems.\Zn\n\nDo you want to continue?" 16 74 || return 0
+    $UI "$BACKTITLE" --title " Ready to Deploy " \
+        --yesno "\nDeployment Plan:\n\n${PLAN}\n  - Hostname: ${NEW_HOST} | Timezone: ${TZ_NAME}\n  - User: ${NEW_USER:-root only} | Swap: ${SWAP_SIZE}\n\n\Z1WARNING: Target partitions will be overwritten!\Zn\n\nStart deployment now?" 15 64 || return 0
 
     (
         echo "5"
         echo "XXX"
-        echo "Preparing target disk and filesystems..."
+        echo "Preparing partitions and filesystems..."
         echo "XXX"
 
         umount -R /mnt/target 2>/dev/null || true
@@ -318,7 +305,7 @@ execute_install() {
 
         echo "20"
         echo "XXX"
-        echo "Mounting target rootfs ($ROOT_PART)..."
+        echo "Mounting target filesystems..."
         echo "XXX"
 
         ROOT_UUID=$(blkid "$ROOT_PART" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
@@ -331,7 +318,7 @@ execute_install() {
 
         echo "35"
         echo "XXX"
-        echo "Copying live image to target rootfs..."
+        echo "Transferring KestrelLinux 2.8 system image..."
         echo "XXX"
 
         mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home
@@ -357,9 +344,10 @@ execute_install() {
             fi
         done
         rmdir /mnt/media 2>/dev/null || true
+
         echo "55"
         echo "XXX"
-        echo "Configuring fstab, swapfile, timezone and users..."
+        echo "Generating fstab, swapfile and system identity..."
         echo "XXX"
 
         echo "$NEW_HOST" > /mnt/target/etc/hostname
@@ -397,9 +385,9 @@ execute_install() {
         [ ! -f /mnt/target/etc/shadow ] && echo "root::0:0:99999:7:::" > /mnt/target/etc/shadow && chmod 600 /mnt/target/etc/shadow
         [ -n "$ROOT_PASS" ] && echo "root:${ROOT_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
 
-        echo "70"
+        echo "72"
         echo "XXX"
-        echo "Installing selected software profile ($PROF_CHOICE)..."
+        echo "Installing core system components..."
         echo "XXX"
 
         PKGS="tzdata"
@@ -407,12 +395,6 @@ execute_install() {
         [ "$ROOT_FS" = "xfs" ] && PKGS="$PKGS xfsprogs"
         [ "$ROOT_FS" = "btrfs" ] && PKGS="$PKGS btrfs-progs"
         [ "$SVC_SSH" = "ON" ] && PKGS="$PKGS openssh-server openssh-keygen"
-
-        case "$PROF_CHOICE" in
-            developer) PKGS="$PKGS fastfetch curl nano htop git gcc make musl-dev python3" ;;
-            minimal)   ;;
-            *)         PKGS="$PKGS fastfetch curl nano htop git" ;;
-        esac
 
         chroot /mnt/target /usr/bin/kespkg install $PKGS >/dev/null 2>&1
 
@@ -458,55 +440,48 @@ EOF
 
         echo "100"
         echo "XXX"
-        echo "Installation complete!"
+        echo "Deployment finished!"
         echo "XXX"
         sleep 1
-    ) | $UI "$BACKTITLE" --title "Installing KestrelLinux 2.8" --gauge "Starting installation..." 8 66 0
+    ) | $UI "$BACKTITLE" --title " Deploying KestrelLinux 2.8 " --gauge "Initializing..." 8 64 0
 
-    $UI "$BACKTITLE" --title "Installation Complete" \
-        --yesno "\nKestrelLinux 2.8 has been installed successfully!\n\nDisconnect the Live CD / USB drive and reboot now?" 9 56 && reboot -f
+    $UI "$BACKTITLE" --title " Complete " \
+        --yesno "\nKestrelLinux 2.8 is ready!\n\nRemove installation media and reboot now?" 9 52 && reboot -f
 }
 
 ensure_deps
-welcome_screen
 
 while true; do
-    CHOICE=$($UI "$BACKTITLE" --title " KestrelLinux installation menu " \
-        --extra-button --extra-label "Settings" \
-        --cancel-label "Exit" \
-        --menu "Use UP and DOWN keys to navigate menus. Use TAB to switch between buttons and ENTER to select." 20 74 10 \
-        "Network"      "Set up Wi-Fi or Wired Ethernet (kesnet)" \
-        "Hostname"     "Set system hostname [${NEW_HOST}]" \
-        "Timezone"     "Set system time zone [${TZ_NAME}]" \
-        "RootPassword" "Set system root password" \
-        "UserAccount"  "Set primary user name and password [${NEW_USER:-none}]" \
-        "BootLoader"   "Set disk to install bootloader [${TARGET_DISK:-none}]" \
-        "Partition"    "Partition disk(s) with cfdisk" \
-        "Filesystems"  "Configure filesystems & format partitions [${PART_MODE}/${ROOT_FS}]" \
-        "Packages"     "Select software profile, swap & services [${PROF_CHOICE}]" \
-        "Install"      "Start installation with saved settings" \
-        "Exit"         "Exit installation" 3>&1 1>&2 2>&3)
+    CHOICE=$($UI "$BACKTITLE" --title " KestrelLinux 2.8 Setup " \
+        --extra-button --extra-label "Summary" \
+        --cancel-label "Quit" \
+        --menu "Firmware: ${BOOT_MODE} | Configure any section below and select Deploy:" 18 74 8 \
+        "1.Network"  "Configure Wi-Fi or Ethernet (kesnet)" \
+        "2.Identity" "Hostname [${NEW_HOST}] & Timezone [${TZ_NAME}]" \
+        "3.Accounts" "Root password & sudo user [${NEW_USER:-none}]" \
+        "4.Disks"    "Select drive [${TARGET_DISK:-none}] & partition (cfdisk)" \
+        "5.Storage"  "Layout [${PART_MODE}/${ROOT_FS}], format & swap [${SWAP_SIZE}]" \
+        "6.Services" "Autostart services [web:${SVC_WEB} sshd:${SVC_SSH}]" \
+        "7.Deploy"   "Write KestrelLinux 2.8 to disk" \
+        "8.Quit"     "Return to shell" 3>&1 1>&2 2>&3)
     RET=$?
 
     if [ $RET -eq 3 ]; then
-        show_settings
+        show_summary_box
         continue
     elif [ $RET -ne 0 ]; then
         break
     fi
 
     case "$CHOICE" in
-        Network)      menu_network ;;
-        Hostname)     menu_hostname ;;
-        Timezone)     menu_timezone ;;
-        RootPassword) menu_rootpass ;;
-        UserAccount)  menu_useraccount ;;
-        BootLoader)   menu_bootloader ;;
-        Partition)    menu_partition ;;
-        Filesystems)  menu_filesystems ;;
-        Packages)     menu_packages ;;
-        Install)      execute_install ;;
-        Exit)         break ;;
+        1.Network)  step_network ;;
+        2.Identity) step_identity ;;
+        3.Accounts) step_accounts ;;
+        4.Disks)    step_disks ;;
+        5.Storage)  step_storage ;;
+        6.Services) step_services ;;
+        7.Deploy)   step_deploy ;;
+        8.Quit)     break ;;
     esac
 done
 

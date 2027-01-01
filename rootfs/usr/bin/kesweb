@@ -1,0 +1,174 @@
+#!/bin/sh
+
+case "$1" in
+    start|stop|restart|daemon)
+        if [ "$(id -u)" -ne 0 ]; then
+            command -v sudo >/dev/null 2>&1 && exec sudo "$0" "$@"
+            printf "\033[1;31m!!\033[0m root privileges required\n" >&2
+            exit 1
+        fi
+        ;;
+esac
+
+WEB_ROOT="/var/www/kesweb"
+PID_FILE="/var/run/kesweb.pid"
+PORT="${2:-8080}"
+
+build_web_app() {
+    mkdir -p "$WEB_ROOT/cgi-bin"
+
+    cat << 'CGI_EOF' > "$WEB_ROOT/cgi-bin/index.cgi"
+#!/bin/sh
+printf "Content-Type: text/html; charset=utf-8\r\n\r\n"
+
+# Parse query actions
+ACTION=$(echo "$QUERY_STRING" | sed -n 's/.*action=\([^&]*\).*/\1/p')
+SVC=$(echo "$QUERY_STRING" | sed -n 's/.*svc=\([^&]*\).*/\1/p')
+
+MSG=""
+case "$ACTION" in
+    start)   kessvc start "$SVC" >/dev/null 2>&1 && MSG="Started service: $SVC" ;;
+    stop)    kessvc stop "$SVC" >/dev/null 2>&1 && MSG="Stopped service: $SVC" ;;
+    restart) kessvc restart "$SVC" >/dev/null 2>&1 && MSG="Restarted service: $SVC" ;;
+    reboot)
+        echo "<html><body style='background:#0d1117;color:#58a6ff;font-family:monospace;padding:40px'><h2>Rebooting KestrelLinux 2.2...</h2></body></html>"
+        (sleep 1 && reboot -f) &
+        exit 0
+        ;;
+esac
+
+HOST=$(hostname)
+KERNEL=$(uname -r)
+UPTIME=$(uptime | sed 's/^ *//')
+MEM_TOT=$(awk '/MemTotal:/ {printf "%.0f", $2/1024}' /proc/meminfo)
+MEM_AVAIL=$(awk '/MemAvailable:/ {printf "%.0f", $2/1024}' /proc/meminfo)
+MEM_USED=$((MEM_TOT - MEM_AVAIL))
+MEM_PCT=$((MEM_USED * 100 / MEM_TOT))
+ZRAM_TOT=$(awk '/zram0/ {printf "%.0f", $3/1024}' /proc/swaps)
+ZRAM_USED=$(awk '/zram0/ {printf "%.0f", $4/1024}' /proc/swaps)
+DISK_INFO=$(df -h / | awk 'NR==2 {print $3 " / " $2 " (" $5 ")"}')
+
+cat << HTML_EOF
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$HOST — KestrelLinux 2.2</title>
+<style>
+  body { background: #0d1117; color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0; padding: 20px; }
+  .wrap { max-width: 820px; margin: 0 auto; }
+  .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #30363d; padding-bottom: 12px; margin-bottom: 20px; }
+  h1 { font-size: 18px; margin: 0; color: #58a6ff; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
+  .title { font-size: 13px; color: #8b949e; text-transform: uppercase; margin-bottom: 10px; }
+  .bar-bg { background: #21262d; height: 10px; border-radius: 4px; overflow: hidden; margin: 6px 0 12px; }
+  .bar-fg { background: #2ea043; height: 100%; width: ${MEM_PCT}%; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { text-align: left; padding: 8px 4px; border-bottom: 1px solid #21262d; }
+  .btn { display: inline-block; padding: 4px 10px; border-radius: 4px; text-decoration: none; font-size: 12px; border: 1px solid #30363d; color: #c9d1d9; background: #21262d; margin-right: 4px; }
+  .btn:hover { border-color: #58a6ff; color: #58a6ff; }
+  .btn-red { border-color: #f85149; color: #f85149; }
+  .ok { color: #3fb950; font-weight: bold; }
+  .stop { color: #f85149; font-weight: bold; }
+  .notice { background: #1f6feb22; border: 1px solid #1f6feb; color: #58a6ff; padding: 8px 12px; border-radius: 4px; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <h1>:: KestrelLinux 2.2 — $HOST</h1>
+    <div>
+      <a class="btn" href="/cgi-bin/index.cgi">Refresh</a>
+      <a class="btn btn-red" href="/cgi-bin/index.cgi?action=reboot" onclick="return confirm('Reboot system now?')">Reboot</a>
+    </div>
+  </div>
+HTML_EOF
+
+[ -n "$MSG" ] && echo "<div class='notice'>-> $MSG</div>"
+
+cat << HTML_EOF
+  <div class="card">
+    <div class="title">System & Resources</div>
+    <div>Kernel: <b>$KERNEL</b> &nbsp;|&nbsp; Disk (/): <b>$DISK_INFO</b></div>
+    <div style="margin-top:6px;color:#8b949e;font-size:12px;">$UPTIME</div>
+    <div style="margin-top:14px;">RAM: <b>${MEM_USED} MB / ${MEM_TOT} MB (${MEM_PCT}%)</b> &nbsp;|&nbsp; ZRAM: <b>${ZRAM_USED:-0} MB / ${ZRAM_TOT:-0} MB</b></div>
+    <div class="bar-bg"><div class="bar-fg"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="title">Services (kessvc)</div>
+    <table>
+      <tr><th>Service</th><th>Status</th><th>Actions</th></tr>
+HTML_EOF
+
+ALL_SVCS=$( (cat /etc/kessvc.enabled 2>/dev/null; ls /var/run/kessvc/*.pid 2>/dev/null | xargs -r -n1 basename | sed 's/\.pid$//'; echo "sshd") | sort -u )
+for s in $ALL_SVCS; do
+    [ -z "$s" ] && continue
+    if [ -f "/var/run/kessvc/${s}.pid" ] && kill -0 "$(cat "/var/run/kessvc/${s}.pid")" 2>/dev/null; then
+        ST="<span class='ok'>running</span>"
+    else
+        ST="<span class='stop'>stopped</span>"
+    fi
+    echo "<tr><td><b>$s</b></td><td>$ST</td><td>"
+    echo "<a class='btn' href='/cgi-bin/index.cgi?action=start&svc=$s'>Start</a>"
+    echo "<a class='btn' href='/cgi-bin/index.cgi?action=stop&svc=$s'>Stop</a>"
+    echo "<a class='btn' href='/cgi-bin/index.cgi?action=restart&svc=$s'>Restart</a>"
+    echo "</td></tr>"
+done
+
+cat << HTML_EOF
+    </table>
+  </div>
+</div>
+</body>
+</html>
+HTML_EOF
+CGI_EOF
+
+    chmod +x "$WEB_ROOT/cgi-bin/index.cgi"
+    cat << 'IDX_EOF' > "$WEB_ROOT/index.html"
+<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0; url=/cgi-bin/index.cgi"></head></html>
+IDX_EOF
+}
+
+start_web() {
+    if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+        printf "\033[1;36m::\033[0m kesweb is already running on port %s\n" "$PORT"
+        return 0
+    fi
+    build_web_app
+    httpd -p "$PORT" -h "$WEB_ROOT"
+    pgrep -f "httpd -p $PORT" | head -n 1 > "$PID_FILE"
+    IP=$(ip -4 addr show | awk '/inet / && !/127.0.0.1/ {sub(/\/.*/, "", $2); print $2; exit}')
+    printf "\033[1;32m->\033[0m kesweb started: \033[1mhttp://%s:%s\033[0m\n" "${IP:-127.0.0.1}" "$PORT"
+}
+
+stop_web() {
+    if [ -f "$PID_FILE" ]; then
+        kill "$(cat "$PID_FILE")" 2>/dev/null || true
+        rm -f "$PID_FILE"
+        printf "\033[1;32m->\033[0m kesweb stopped\n"
+    else
+        printf "\033[1;36m::\033[0m kesweb is not running\n"
+    fi
+}
+
+case "$1" in
+    start)   start_web ;;
+    stop)    stop_web ;;
+    restart) stop_web; start_web ;;
+    daemon)  build_web_app; exec httpd -f -p "$PORT" -h "$WEB_ROOT" ;;
+    status)
+        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+            printf "\033[1;32m->\033[0m kesweb is running (pid %s)\n" "$(cat "$PID_FILE")"
+        else
+            printf "\033[1;31m!!\033[0m kesweb is stopped\n"; exit 1
+        fi
+        ;;
+    *)
+        printf "\033[1mkesweb\033[0m — KestrelLinux Web Control Panel\n"
+        printf "usage: kesweb <start|stop|restart|status> [port]\n"
+        exit 1
+        ;;
+esac

@@ -86,9 +86,10 @@ commands:
   show <pkg>          inspect remote package details
   tree <pkg>          display dependency tree
   install [-y] <pkg>  install packages with dependencies
-  upgrade             upgrade out-of-date packages
-  remove <pkg>        remove an installed package
-  autoremove          clean orphaned dependencies
+  upgrade [-y]        upgrade out-of-date packages
+  remove [-y] <pkg>   remove an installed package
+  autoremove [-y]     clean orphaned dependencies
+  stats               show package database & cache statistics
   hold <pkg...>       pin package version (skip on upgrade)
   unhold <pkg...>     unpin package version
   check               audit installed file integrity
@@ -342,7 +343,6 @@ install_many() {
     fi
 
     stty -echo 2>/dev/null || true
-
     msg "Downloading ${TOTAL} package(s) ($(fmt_mib "$DL_BYTES"))..."
     local STAT_DIR=$(mktemp -d /tmp/kesdl.XXXXXX)
     local JOBS=0
@@ -550,10 +550,8 @@ owns_file() {
     [ "$FOUND" -eq 0 ] && { wrn "no installed package owns '${TARGET}'"; exit 1; }
 }
 
-remove_pkg() {
+remove_pkg_raw() {
     local NAME="$1"
-    [ -z "$NAME" ] && usage
-    [ ! -f "$DB_DIR/${NAME}.files" ] && { err "package '$NAME' is not installed"; exit 1; }
     stty -echo 2>/dev/null || true
     render_bar "removing ${NAME}" "cleaning..." 35
     while IFS= read -r FILE; do
@@ -569,20 +567,117 @@ remove_pkg() {
     stty echo 2>/dev/null || true
 }
 
+remove_pkg() {
+    local AUTO_YES=0 TARGET=""
+    for arg in "$@"; do
+        case "$arg" in
+            -y|--yes) AUTO_YES=1 ;;
+            *) TARGET="$arg" ;;
+        esac
+    done
+    [ -z "$TARGET" ] && usage
+    [ ! -f "$DB_DIR/${TARGET}.files" ] && { err "package '$TARGET' is not installed"; exit 1; }
+
+    local NAME="" VERSION="" SIZE="0"
+    . "$DB_DIR/${TARGET}.info"
+    printf "\n\033[1mRemoval Plan (1 package):\033[0m\n"
+    printf "  \033[1;31m[del]\033[0m %-22s \033[2m%-14s %8s\033[0m\n" "$NAME" "$VERSION" "$(fmt_size "$SIZE")"
+    printf "  \033[1;36mFreed Space:\033[0m %s\n\n" "$(fmt_mib "$SIZE")"
+
+    if [ "$AUTO_YES" -eq 0 ]; then
+        printf "\033[1;36m::\033[0m \033[1mProceed? [Y/n]:\033[0m "
+        read -r ANS
+        case "$ANS" in
+            ""|y|Y|yes|YES) ;;
+            *) wrn "aborted"; return 0 ;;
+        esac
+        echo ""
+    fi
+
+    remove_pkg_raw "$TARGET"
+}
+
 autoremove_pkgs() {
+    local AUTO_YES=0
+    for arg in "$@"; do
+        case "$arg" in
+            -y|--yes) AUTO_YES=1 ;;
+        esac
+    done
+
     msg "Checking orphaned dependencies..."
+    local ORPHANS="" NEEDED=""
+    for info in "$DB_DIR"/*.info; do [ -e "$info" ] || break; DEPS=""; . "$info"; NEEDED="$NEEDED $DEPS"; done
+    for info in "$DB_DIR"/*.info; do
+        [ -e "$info" ] || break; NAME=""; MANUAL=""; . "$info"
+        if [ "$MANUAL" = "0" ] && ! echo " $NEEDED " | grep -q " $NAME "; then
+            ORPHANS="$ORPHANS $NAME"
+        fi
+    done
+
+    if [ -z "$ORPHANS" ]; then
+        ok "no orphaned dependencies"
+        return 0
+    fi
+
+    local FREED_BYTES=0 CNT=0
+    printf "\n\033[1mOrphaned Packages:\033[0m\n"
+    for op in $ORPHANS; do
+        CNT=$((CNT + 1))
+        NAME=""; VERSION=""; SIZE="0"
+        . "$DB_DIR/${op}.info"
+        FREED_BYTES=$((FREED_BYTES + ${SIZE:-0}))
+        printf "  \033[1;31m[del]\033[0m %-22s \033[2m%-14s %8s\033[0m\n" "$NAME" "$VERSION" "$(fmt_size "$SIZE")"
+    done
+    printf "  \033[1;36mTotal Freed Space:\033[0m %s (%d package(s))\n\n" "$(fmt_mib "$FREED_BYTES")" "$CNT"
+
+    if [ "$AUTO_YES" -eq 0 ]; then
+        printf "\033[1;36m::\033[0m \033[1mRemove orphans? [Y/n]:\033[0m "
+        read -r ANS
+        case "$ANS" in
+            ""|y|Y|yes|YES) ;;
+            *) wrn "aborted"; return 0 ;;
+        esac
+        echo ""
+    fi
+
     local REMOVED_ANY=0 PASS=1
     while [ "$PASS" -eq 1 ]; do
-        PASS=0; local NEEDED=""
+        PASS=0; NEEDED=""
         for info in "$DB_DIR"/*.info; do [ -e "$info" ] || break; DEPS=""; . "$info"; NEEDED="$NEEDED $DEPS"; done
         for info in "$DB_DIR"/*.info; do
             [ -e "$info" ] || break; NAME=""; MANUAL=""; . "$info"
             if [ "$MANUAL" = "0" ] && ! echo " $NEEDED " | grep -q " $NAME "; then
-                remove_pkg "$NAME"; REMOVED_ANY=1; PASS=1
+                remove_pkg_raw "$NAME"; REMOVED_ANY=1; PASS=1
             fi
         done
     done
-    [ "$REMOVED_ANY" -eq 0 ] && ok "no orphaned dependencies"
+}
+
+stats_pkgs() {
+    local TOT=0 MAN_CNT=0 DEP_CNT=0 TOT_BYTES=0
+    for info in "$DB_DIR"/*.info; do
+        [ -e "$info" ] || break
+        TOT=$((TOT + 1))
+        MANUAL="1"; SIZE="0"; . "$info"
+        TOT_BYTES=$((TOT_BYTES + ${SIZE:-0}))
+        if [ "$MANUAL" = "1" ]; then
+            MAN_CNT=$((MAN_CNT + 1))
+        else
+            DEP_CNT=$((DEP_CNT + 1))
+        fi
+    done
+    local HELD_CNT=$(grep -cve '^\s*$' "$HOLD_FILE" 2>/dev/null || echo 0)
+    local CACHE_SZ=$(du -sh "$CACHE_DIR" 2>/dev/null | awk '{print $1}')
+    local REPO_CNT=0
+    [ -f "${INDEX_DIR}/ALL.list" ] && REPO_CNT=$(wc -l < "${INDEX_DIR}/ALL.list" | tr -d ' ')
+
+    printf "\033[1;36m::\033[0m \033[1mkespkg 2.9 Statistics\033[0m\n"
+    printf "  \033[1mInstalled Packages :\033[0m %d total (%d manual, %d dependencies)\n" "$TOT" "$MAN_CNT" "$DEP_CNT"
+    printf "  \033[1mHeld Packages      :\033[0m %d\n" "$HELD_CNT"
+    printf "  \033[1mInstalled Size     :\033[0m %s\n" "$(fmt_mib "$TOT_BYTES")"
+    printf "  \033[1mCache Usage        :\033[0m %s (%s)\n" "${CACHE_SZ:-0}" "$CACHE_DIR"
+    printf "  \033[1mIndexed Repository :\033[0m %d packages\n" "$REPO_CNT"
 }
 
 upgrade_pkgs() {
@@ -668,8 +763,9 @@ case "$CMD" in
     tree)             tree_pkg "$1" ;;
     install|add)      install_many "$@" ;;
     upgrade)          upgrade_pkgs "$@" ;;
-    remove|del)       remove_pkg "$1" ;;
-    autoremove)       autoremove_pkgs ;;
+    remove|del)       remove_pkg "$@" ;;
+    autoremove)       autoremove_pkgs "$@" ;;
+    stats|status)     stats_pkgs ;;
     hold)             hold_pkgs "$@" ;;
     unhold)           unhold_pkgs "$@" ;;
     check)            check_integrity ;;

@@ -37,6 +37,7 @@ get_svc_cmd() {
     case "$1" in
         sshd)
             mkdir -p /var/run/sshd /etc/ssh
+            grep -q "^sshd:" /etc/passwd || adduser -D -H -s /sbin/nologin sshd 2>/dev/null || true
             if [ ! -f /etc/ssh/ssh_host_ed25519_key ]; then
                 command -v ssh-keygen >/dev/null 2>&1 || kespkg install openssh-keygen >/dev/null 2>&1
                 ssh-keygen -A >/dev/null 2>&1

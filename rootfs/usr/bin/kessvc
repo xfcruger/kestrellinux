@@ -3,35 +3,29 @@
 case "$1" in
     start|stop|restart|enable|disable|boot)
         if [ "$(id -u)" -ne 0 ]; then
-            if command -v sudo >/dev/null 2>&1; then
-                exec sudo "$0" "$@"
-            else
-                echo "error: root privileges required (run as root or with sudo)" >&2
-                exit 1
-            fi
+            command -v sudo >/dev/null 2>&1 && exec sudo "$0" "$@"
+            printf "\033[1;31m!!\033[0m root privileges required\n" >&2
+            exit 1
         fi
         ;;
 esac
 
 ENABLED_FILE="/etc/kessvc.enabled"
 PID_DIR="/var/run/kessvc"
-
-mkdir -p "$PID_DIR"
-touch "$ENABLED_FILE"
+mkdir -p "$PID_DIR" && touch "$ENABLED_FILE"
 
 usage() {
+    printf "\033[1mkessvc\033[0m — KestrelLinux Service Manager\n"
+    printf "usage: kessvc <command> [service]\n\n"
     cat << EOF
-kessvc 1.0 - Service Manager for KestrelLinux 2.1
-Usage: kessvc <command> [service]
-
-Commands:
-  start <svc>     Start a background service
-  stop <svc>      Stop a running service
-  restart <svc>   Restart a service
-  enable <svc>    Enable service at boot (/etc/kessvc.enabled)
-  disable <svc>   Disable service at boot
-  status <svc>    Check if a service is running
-  list            Show status of all enabled & known services
+commands:
+  start <svc>       start a background service
+  stop <svc>        stop a running service
+  restart <svc>     restart a service
+  enable <svc>      enable service at boot
+  disable <svc>     disable service at boot
+  status <svc>      check service state
+  list              list all services
 EOF
     exit 1
 }
@@ -43,37 +37,20 @@ get_svc_cmd() {
             [ ! -f /etc/ssh/ssh_host_ed25519_key ] && ssh-keygen -A >/dev/null 2>&1
             echo "/usr/sbin/sshd -D"
             ;;
-        nginx)
-            mkdir -p /run/nginx /var/log/nginx
-            echo "/usr/sbin/nginx -g 'daemon off;'"
-            ;;
-        docker|dockerd)
-            echo "/usr/bin/dockerd"
-            ;;
-        tor)
-            echo "/usr/bin/tor"
-            ;;
-        crond)
-            echo "/usr/sbin/crond -f"
-            ;;
-        ntpd)
-            echo "/usr/sbin/ntpd -n -p pool.ntp.org"
-            ;;
-        *)
-            BIN=$(command -v "$1" 2>/dev/null || true)
-            [ -n "$BIN" ] && echo "$BIN" || return 1
-            ;;
+        nginx)          mkdir -p /run/nginx /var/log/nginx; echo "/usr/sbin/nginx -g 'daemon off;'" ;;
+        docker|dockerd) echo "/usr/bin/dockerd" ;;
+        tor)            echo "/usr/bin/tor" ;;
+        crond)          echo "/usr/sbin/crond -f" ;;
+        ntpd)           echo "/usr/sbin/ntpd -n -p pool.ntp.org" ;;
+        *)              BIN=$(command -v "$1" 2>/dev/null || true); [ -n "$BIN" ] && echo "$BIN" || return 1 ;;
     esac
 }
 
 is_running() {
-    local SVC="$1"
-    local PID_FILE="$PID_DIR/${SVC}.pid"
+    local PID_FILE="$PID_DIR/${1}.pid"
     if [ -f "$PID_FILE" ]; then
         local PID=$(cat "$PID_FILE")
-        if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-            return 0
-        fi
+        [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null && return 0
         rm -f "$PID_FILE"
     fi
     return 1
@@ -82,16 +59,8 @@ is_running() {
 start_svc() {
     local SVC="$1"
     [ -z "$SVC" ] && usage
-
-    if is_running "$SVC"; then
-        echo "-> Service '$SVC' is already running."
-        return 0
-    fi
-
-    local CMD=$(get_svc_cmd "$SVC") || {
-        echo "Error: Executable for service '$SVC' not found."
-        return 1
-    }
+    is_running "$SVC" && { printf "\033[1;36m::\033[0m %s is already running\n" "$SVC"; return 0; }
+    local CMD=$(get_svc_cmd "$SVC") || { printf "\033[1;31m!!\033[0m executable for '%s' not found\n" "$SVC" >&2; return 1; }
 
     sh -c "exec $CMD" >/var/log/${SVC}.log 2>&1 &
     local PID=$!
@@ -99,10 +68,10 @@ start_svc() {
     sleep 0.2
 
     if kill -0 "$PID" 2>/dev/null; then
-        printf "-> Starting %-12s [\033[1;32mOK\033[0m] (PID %s)\n" "$SVC" "$PID"
+        printf "\033[1;32m->\033[0m started %s (pid %s)\n" "$SVC" "$PID"
     else
         rm -f "$PID_DIR/${SVC}.pid"
-        printf "-> Starting %-12s [\033[1;31mFAILED\033[0m] (check /var/log/%s.log)\n" "$SVC" "$SVC"
+        printf "\033[1;31m!!\033[0m failed to start %s (see /var/log/%s.log)\n" "$SVC" "$SVC" >&2
         return 1
     fi
 }
@@ -110,28 +79,23 @@ start_svc() {
 stop_svc() {
     local SVC="$1"
     [ -z "$SVC" ] && usage
-
-    if ! is_running "$SVC"; then
-        echo "-> Service '$SVC' is not running."
-        return 0
-    fi
-
+    is_running "$SVC" || { printf "\033[1;36m::\033[0m %s is not running\n" "$SVC"; return 0; }
     local PID=$(cat "$PID_DIR/${SVC}.pid")
     kill "$PID" 2>/dev/null || true
     sleep 0.2
     kill -0 "$PID" 2>/dev/null && kill -9 "$PID" 2>/dev/null || true
     rm -f "$PID_DIR/${SVC}.pid"
-    printf "-> Stopping %-12s [\033[1;32mOK\033[0m]\n" "$SVC"
+    printf "\033[1;32m->\033[0m stopped %s\n" "$SVC"
 }
 
 enable_svc() {
     local SVC="$1"
     [ -z "$SVC" ] && usage
     if grep -qx "$SVC" "$ENABLED_FILE" 2>/dev/null; then
-        echo "-> Service '$SVC' is already enabled."
+        printf "\033[1;36m::\033[0m %s is already enabled\n" "$SVC"
     else
         echo "$SVC" >> "$ENABLED_FILE"
-        echo "-> Enabled '$SVC' at boot."
+        printf "\033[1;32m->\033[0m enabled %s at boot\n" "$SVC"
     fi
 }
 
@@ -140,27 +104,22 @@ disable_svc() {
     [ -z "$SVC" ] && usage
     if grep -qx "$SVC" "$ENABLED_FILE" 2>/dev/null; then
         sed -i "/^${SVC}$/d" "$ENABLED_FILE"
-        echo "-> Disabled '$SVC' at boot."
+        printf "\033[1;32m->\033[0m disabled %s at boot\n" "$SVC"
     else
-        echo "-> Service '$SVC' was not enabled."
+        printf "\033[1;36m::\033[0m %s was not enabled\n" "$SVC"
     fi
 }
 
 list_svcs() {
-    echo "SERVICE          STATUS        BOOT"
-    echo "----------------------------------------"
     local ALL_SVCS=$( (cat "$ENABLED_FILE"; ls "$PID_DIR"/*.pid 2>/dev/null | xargs -r -n1 basename | sed 's/\.pid$//') | sort -u )
-    if [ -z "$ALL_SVCS" ]; then
-        echo "(no enabled or running services)"
-        return 0
-    fi
-
+    [ -z "$ALL_SVCS" ] && { printf "\033[2m(no services configured)\033[0m\n"; return 0; }
+    printf "\033[1m%-18s %-12s %s\033[0m\n" "SERVICE" "STATUS" "BOOT"
     for SVC in $ALL_SVCS; do
-        local STATE="\033[1;31m[STOPPED]\033[0m"
-        is_running "$SVC" && STATE="\033[1;32m[RUNNING]\033[0m"
-        local BOOT="disabled"
-        grep -qx "$SVC" "$ENABLED_FILE" 2>/dev/null && BOOT="enabled"
-        printf "%-16s %b      %s\n" "$SVC" "$STATE" "$BOOT"
+        local STATE="\033[1;31mstopped\033[0m"
+        is_running "$SVC" && STATE="\033[1;32mrunning\033[0m"
+        local BOOT="\033[2mdisabled\033[0m"
+        grep -qx "$SVC" "$ENABLED_FILE" 2>/dev/null && BOOT="\033[1;36menabled\033[0m"
+        printf "%-18s %b      %b\n" "$SVC" "$STATE" "$BOOT"
     done
 }
 
@@ -172,16 +131,13 @@ boot_svcs() {
     done < "$ENABLED_FILE"
 }
 
-CMD="$1"
-SVC="$2"
-
-case "$CMD" in
-    start)   start_svc "$SVC" ;;
-    stop)    stop_svc "$SVC" ;;
-    restart) stop_svc "$SVC"; start_svc "$SVC" ;;
-    enable)  enable_svc "$SVC" ;;
-    disable) disable_svc "$SVC" ;;
-    status)  if is_running "$SVC"; then echo "$SVC: running"; else echo "$SVC: stopped"; exit 1; fi ;;
+case "$1" in
+    start)   start_svc "$2" ;;
+    stop)    stop_svc "$2" ;;
+    restart) stop_svc "$2"; start_svc "$2" ;;
+    enable)  enable_svc "$2" ;;
+    disable) disable_svc "$2" ;;
+    status)  is_running "$2" && printf "\033[1;32m->\033[0m %s is running\n" "$2" || { printf "\033[1;31m!!\033[0m %s is stopped\n" "$2"; exit 1; } ;;
     list)    list_svcs ;;
     boot)    boot_svcs ;;
     *)       usage ;;

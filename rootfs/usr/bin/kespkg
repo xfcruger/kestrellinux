@@ -92,7 +92,7 @@ fetch_file() {
 }
 
 usage() {
-    printf "\033[1;36m::\033[0m \033[1mkespkg 2.8\033[0m — KestrelLinux High-Speed Package Manager\n"
+    printf "\033[1;36m::\033[0m \033[1mkespkg 2.9\033[0m — KestrelLinux High-Speed Package Manager\n"
     printf "   usage: kespkg <command> [args...]\n\n"
     cat << EOF
   Core Commands:

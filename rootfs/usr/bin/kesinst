@@ -47,7 +47,7 @@ ensure_deps() {
 
     if [ -n "$NEED" ]; then
         printf "\033[1;36m::\033[0m installing setup utilities:%s\n" "$NEED"
-        kespkg install $NEED
+        kespkg install -y $NEED
     fi
 }
 
@@ -79,7 +79,7 @@ step_identity() {
         --inputbox "\nEnter machine hostname:" 9 48 "$NEW_HOST" 3>&1 1>&2 2>&3) || return 0
     [ -n "$H" ] && NEW_HOST="$H"
 
-    [ -d /usr/share/zoneinfo/Europe ] || kespkg install tzdata >/dev/null 2>&1
+    [ -d /usr/share/zoneinfo/Europe ] || kespkg install -y tzdata >/dev/null 2>&1
     Q=$(tui --title " System Identity :: Timezone " \
         --inputbox "\nEnter city or region name (or UTC):" 9 52 "" 3>&1 1>&2 2>&3) || return 0
     [ -z "$Q" ] && return 0
@@ -209,8 +209,8 @@ step_storage() {
             umount "$P" 2>/dev/null || true
             case "$TFS" in
                 ext4)  mkfs.ext4 -F -q -L KESTREL "$P" ;;
-                xfs)   command -v mkfs.xfs >/dev/null 2>&1 || kespkg install xfsprogs >/dev/null 2>&1; mkfs.xfs -f -q -L KESTREL "$P" ;;
-                btrfs) command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install btrfs-progs >/dev/null 2>&1; mkfs.btrfs -f -q -L KESTREL "$P" ;;
+                xfs)   command -v mkfs.xfs >/dev/null 2>&1 || kespkg install -y xfsprogs >/dev/null 2>&1; mkfs.xfs -f -q -L KESTREL "$P" ;;
+                btrfs) command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install -y btrfs-progs >/dev/null 2>&1; mkfs.btrfs -f -q -L KESTREL "$P" ;;
                 vfat)  mkfs.vfat -F 32 -n EFI "$P" >/dev/null ;;
                 swap)  mkswap -L SWAP "$P" >/dev/null ;;
             esac
@@ -313,8 +313,8 @@ step_deploy() {
             fi
 
             case "$ROOT_FS" in
-                xfs)   command -v mkfs.xfs >/dev/null 2>&1 || kespkg install xfsprogs >/dev/null 2>&1; mkfs.xfs -f -q -L KESTREL_ROOT "$ROOT_PART" >/dev/null 2>&1 ;;
-                btrfs) command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install btrfs-progs >/dev/null 2>&1; mkfs.btrfs -f -q -L KESTREL_ROOT "$ROOT_PART" >/dev/null 2>&1 ;;
+                xfs)   command -v mkfs.xfs >/dev/null 2>&1 || kespkg install -y xfsprogs >/dev/null 2>&1; mkfs.xfs -f -q -L KESTREL_ROOT "$ROOT_PART" >/dev/null 2>&1 ;;
+                btrfs) command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install -y btrfs-progs >/dev/null 2>&1; mkfs.btrfs -f -q -L KESTREL_ROOT "$ROOT_PART" >/dev/null 2>&1 ;;
                 *)     mkfs.ext4 -F -q -L KESTREL_ROOT "$ROOT_PART" >/dev/null 2>&1 ;;
             esac
         fi
@@ -334,7 +334,7 @@ step_deploy() {
 
         echo "35"
         echo "XXX"
-        echo "Transferring KestrelLinux 2.8 system image..."
+        echo "Transferring KestrelLinux 2.9 system image..."
         echo "XXX"
 
         mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home
@@ -412,7 +412,7 @@ step_deploy() {
         [ "$ROOT_FS" = "btrfs" ] && PKGS="$PKGS btrfs-progs"
         [ "$SVC_SSH" = "ON" ] && PKGS="$PKGS openssh-server openssh-keygen"
 
-        chroot /mnt/target /usr/bin/kespkg install $PKGS >/dev/null 2>&1
+        chroot /mnt/target /usr/bin/kespkg install -y $PKGS >/dev/null 2>&1
 
         if [ -n "$NEW_USER" ]; then
             chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER"
@@ -459,16 +459,16 @@ EOF
         echo "Deployment finished!"
         echo "XXX"
         sleep 1
-    ) | tui --title " Deploying KestrelLinux 2.8 " --gauge "Initializing..." 8 64 0
+    ) | tui --title " Deploying KestrelLinux 2.9 " --gauge "Initializing..." 8 64 0
 
     tui --title " Complete " \
-        --yesno "\nKestrelLinux 2.8 is ready!\n\nRemove installation media and reboot now?" 9 52 && reboot -f
+        --yesno "\nKestrelLinux 2.9 is ready!\n\nRemove installation media and reboot now?" 9 52 && reboot -f
 }
 
 ensure_deps
 
 while true; do
-    CHOICE=$(tui --title " KestrelLinux 2.8 Setup " \
+    CHOICE=$(tui --title " KestrelLinux 2.9 Setup " \
         --extra-button --extra-label "Summary" \
         --cancel-label "Quit" \
         --menu "Firmware: ${BOOT_MODE} | Configure any section below and select Deploy:" 18 74 8 \
@@ -478,7 +478,7 @@ while true; do
         "4.Disks"    "Select drive [${TARGET_DISK:-none}] & partition (cfdisk)" \
         "5.Storage"  "Layout [${PART_MODE}/${ROOT_FS}], format & swap [${SWAP_SIZE}]" \
         "6.Services" "Autostart services [web:${SVC_WEB} sshd:${SVC_SSH}]" \
-        "7.Deploy"   "Write KestrelLinux 2.8 to disk" \
+        "7.Deploy"   "Write KestrelLinux 2.9 to disk" \
         "8.Quit"     "Return to shell" 3>&1 1>&2 2>&3)
     RET=$?
 

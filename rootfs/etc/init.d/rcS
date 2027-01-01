@@ -46,7 +46,7 @@ cat << 'EOF'
  |_|\_\___||___/\__|_|  \___|_|_____|_|_| |_|\__,_/_/\_\
                                                         
     Welcome to KestrelLinux 2.3! (Minimal x86_64)
-    Commands: kespkg (pkg), kesinstall, kessvc, poweroff, reboot
+    Commands: kespkg (pkg), kesinstall, kessvc, kesweb, keshw
 
 EOF
 fi

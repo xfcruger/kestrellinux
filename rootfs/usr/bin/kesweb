@@ -139,7 +139,7 @@ start_web() {
     fi
     build_web_app
     httpd -p "$PORT" -h "$WEB_ROOT"
-    pgrep -f "httpd -p $PORT" | head -n 1 > "$PID_FILE"
+    pidof httpd | awk '{print $1}' > "$PID_FILE"
     IP=$(ip -4 addr show | awk '/inet / && !/127.0.0.1/ {sub(/\/.*/, "", $2); print $2; exit}')
     printf "\033[1;32m->\033[0m kesweb started: \033[1mhttp://%s:%s\033[0m\n" "${IP:-127.0.0.1}" "$PORT"
 }

@@ -60,7 +60,7 @@ render_bar() {
         fi
         i=$((i + 1))
     done
-    printf "\r\033[K  %-24s %14s [\033[1;32m%s\033[0m] \033[1m%3d%%\033[0m" "$LEFT" "$META" "$BAR" "$PCT"
+    printf "\r\033[K  %-34s %12s [\033[1;32m%s\033[0m] \033[1m%3d%%\033[0m" "$LEFT" "$META" "$BAR" "$PCT"
 }
 
 fetch_file() {

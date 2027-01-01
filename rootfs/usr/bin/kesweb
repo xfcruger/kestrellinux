@@ -21,6 +21,11 @@ build_web_app() {
 #!/bin/sh
 printf "Content-Type: text/html; charset=utf-8\r\n\r\n"
 
+ESC=$(printf '\033')
+strip_ansi() {
+    sed "s/${ESC}\[[0-9;]*[mK]//g"
+}
+
 urldecode() {
     printf '%b' "$(echo "$1" | sed 's/+/ /g; s/%/\\x/g')"
 }
@@ -39,18 +44,18 @@ MSG=""
 CMD_OUT=""
 
 case "$ACTION" in
-    start)   MSG=$(kessvc start "$SVC" 2>&1 | sed 's/\x1b\[[0-9;]*m//g') ;;
-    stop)    MSG=$(kessvc stop "$SVC" 2>&1 | sed 's/\x1b\[[0-9;]*m//g') ;;
-    restart) MSG=$(kessvc restart "$SVC" 2>&1 | sed 's/\x1b\[[0-9;]*m//g') ;;
+    start)   MSG=$(kessvc start "$SVC" 2>&1 | strip_ansi) ;;
+    stop)    MSG=$(kessvc stop "$SVC" 2>&1 | strip_ansi) ;;
+    restart) MSG=$(kessvc restart "$SVC" 2>&1 | strip_ansi) ;;
     install)
         if [ -n "$PKG" ]; then
-            CMD_OUT=$(kespkg install "$PKG" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+            CMD_OUT=$(kespkg install "$PKG" 2>&1 | tr '\r' '\n' | strip_ansi)
             MSG="Package task finished: $PKG"
         fi
         ;;
     run)
         if [ -n "$CMD" ]; then
-            CMD_OUT=$(sh -c "$CMD" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+            CMD_OUT=$(sh -c "$CMD" 2>&1 | tr '\r' '\n' | strip_ansi)
             MSG="Executed: $CMD"
         fi
         ;;

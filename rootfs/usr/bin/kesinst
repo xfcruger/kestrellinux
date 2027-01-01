@@ -12,7 +12,7 @@ export TERMINFO=/etc/terminfo
 export NCURSES_NO_UTF8_ACS=1
 printf "\033%%G" 2>/dev/null || true
 
-FOOTER_TEXT="KestrelLinux 2.8  |  https://github.com"
+FOOTER_TEXT="KestrelLinux 2.9  |  https://github.com"
 UI="dialog --ascii-lines --colors"
 
 tui() {

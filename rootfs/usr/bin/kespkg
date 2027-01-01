@@ -32,6 +32,7 @@ err() { printf "\033[1;31m!!\033[0m %s\n" "$1" >&2; }
 draw_bar() {
     local CUR="$1" TOT="$2" STAGE="$3" PKG="$4"
     [ "$TOT" -le 0 ] && TOT=1
+    [ "$CUR" -gt "$TOT" ] && CUR="$TOT"
     local PCT=$((CUR * 100 / TOT))
     local FILL=$((PCT / 5))
     local BAR="" i=0
@@ -55,14 +56,14 @@ fetch_file() {
 }
 
 usage() {
-    printf "\033[1mkespkg\033[0m — KestrelLinux Package Manager\n"
+    printf "\033[1mkespkg pinkpill\033[0m — KestrelLinux Fast Package Manager\n"
     printf "usage: kespkg <command> [packages...]\n\n"
     cat << EOF
 commands:
   update              sync repository indexes
   search [query]      search available packages
   show <pkg>          show remote package details
-  install <pkg...>    install packages in parallel
+  install <pkg...>    install packages (8x parallel fetch)
   upgrade             upgrade installed packages
   remove <pkg>        remove an installed package
   autoremove          remove orphaned dependencies
@@ -125,21 +126,56 @@ ensure_index() {
     [ ! -f "${INDEX_DIR}/META.map" ] || [ ! -f "${INDEX_DIR}/PROVIDERS.map" ] && update_repo || true
 }
 
-resolve_deps_list() {
-    local RAW_DEPS="$1"
-    [ -z "$RAW_DEPS" ] && return 0
-    awk -v raw="$RAW_DEPS" '
+resolve_tree_fast() {
+    local TARGETS="$*"
+    awk -v targets="$TARGETS" -v db_dir="$DB_DIR" '
+        function is_base(p) {
+            return (p == "" || p == "musl" || p == "busybox" || p == "busybox-binsh" || \
+                    p == "alpine-baselayout" || p == "alpine-keys" || p == "openrc" || \
+                    p == "so:libc.musl-x86_64.so.1" || p == "/bin/sh" || p == "/usr/bin/env" || p ~ /^!/)
+        }
+        function is_installed(p,   f, line) {
+            f = db_dir "/" p ".info"
+            if ((getline line < f) >= 0) { close(f); return 1 }
+            return 0
+        }
+        function visit(pkg,   n, arr, i, d, rp) {
+            if (is_base(pkg) || visited[pkg]++) return
+            if (!(pkg in meta_ver)) return
+            if (!force_install && is_installed(pkg)) return
+            n = split(meta_deps[pkg], arr, " ")
+            for (i = 1; i <= n; i++) {
+                d = arr[i]; sub(/[<>=~].*/, "", d)
+                if (is_base(d)) continue
+                if (d in prov) visit(prov[d])
+            }
+            order[++cnt] = pkg
+        }
         BEGIN {
             while ((getline line < "'"${INDEX_DIR}/PROVIDERS.map"'") > 0) {
                 split(line, kv, "\t"); prov[kv[1]] = kv[2]
             }
-            n = split(raw, deps, " ")
-            for (i = 1; i <= n; i++) {
-                d = deps[i]; sub(/[<>=~].*/, "", d)
-                if (d == "" || d == "musl" || d == "busybox" || d == "busybox-binsh" || \
-                    d == "alpine-baselayout" || d == "alpine-keys" || d == "openrc" || \
-                    d == "so:libc.musl-x86_64.so.1" || d == "/bin/sh" || d == "/usr/bin/env" || d ~ /^!/) continue
-                if (d in prov && !seen[prov[d]]++) printf "%s ", prov[d]
+            while ((getline line < "'"${INDEX_DIR}/META.map"'") > 0) {
+                split(line, m, "\t")
+                meta_repo[m[1]] = m[2]
+                meta_ver[m[1]]  = m[3]
+                meta_deps[m[1]] = m[4]
+                meta_desc[m[1]] = m[5]
+            }
+            m_cnt = split(targets, t_arr, " ")
+            for (k = 1; k <= m_cnt; k++) {
+                t = t_arr[k]
+                if (!(t in meta_ver)) {
+                    print "MISSING\t" t > "/dev/stderr"
+                    exit 1
+                }
+                req[t] = 1
+                visit(t)
+            }
+            for (i = 1; i <= cnt; i++) {
+                p = order[i]
+                man = (p in req) ? "1" : "0"
+                print p "\t" meta_repo[p] "\t" meta_ver[p] "\t" man "\t" meta_deps[p] "\t" meta_desc[p]
             }
         }
     '
@@ -154,131 +190,123 @@ info_remote() {
     printf "\033[1mversion     :\033[0m %s\n" "$(echo "$LINE" | cut -f3)"
     printf "\033[1mrepository  :\033[0m %s\n" "$(echo "$LINE" | cut -f2)"
     printf "\033[1mdescription :\033[0m %s\n" "$(echo "$LINE" | cut -f5)"
-    printf "\033[1mdependencies:\033[0m %s\n" "$(resolve_deps_list "$(echo "$LINE" | cut -f4)" || echo "none")"
-}
-
-collect_tree() {
-    local TARGET="$1"
-    case "$TARGET" in ""|musl|busybox|busybox-binsh|alpine-baselayout|alpine-keys|openrc) return 0 ;; esac
-    [ -f "$DB_DIR/${TARGET}.info" ] && return 0
-    echo " $QUEUE_LIST " | grep -q " $TARGET " && return 0
-    local LINE=$(awk -F'\t' -v pkg="$TARGET" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
-    [ -z "$LINE" ] && return 0
-    for d in $(resolve_deps_list "$(echo "$LINE" | cut -f4)"); do collect_tree "$d"; done
-    QUEUE_LIST="$QUEUE_LIST $TARGET"
-}
-
-parallel_prefetch() {
-    local LIST="$1" TOTAL="$2" DONE=0 JOBS=0
-    for pkg in $LIST; do
-        local LINE=$(awk -F'\t' -v p="$pkg" '$1 == p { print $0; exit }' "${INDEX_DIR}/META.map")
-        [ -z "$LINE" ] && continue
-        local REPO=$(echo "$LINE" | cut -f2) VER=$(echo "$LINE" | cut -f3)
-        local APK_FILE="${pkg}-${VER}.apk"
-        if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
-            fetch_file "${CACHE_DIR}/${APK_FILE}" "${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/${APK_FILE}" &
-            JOBS=$((JOBS + 1))
-            if [ "$JOBS" -ge 4 ]; then
-                wait; DONE=$((DONE + JOBS)); JOBS=0
-                draw_bar "$DONE" "$TOTAL" "downloading" "$pkg"
-            fi
-        else
-            DONE=$((DONE + 1))
-            draw_bar "$DONE" "$TOTAL" "cached" "$pkg"
-        fi
-    done
-    if [ "$JOBS" -gt 0 ]; then
-        wait; DONE=$((DONE + JOBS))
-        draw_bar "$DONE" "$TOTAL" "downloading" "done"
-    fi
-    echo ""
-}
-
-install_one() {
-    local TARGET="$1" IS_DEP="$2" FORCE="$3"
-    case "$TARGET" in musl|busybox|busybox-binsh|alpine-baselayout|alpine-keys|openrc) return 0 ;; esac
-    ensure_index
-
-    if [ -z "$FORCE" ] && [ -f "$DB_DIR/${TARGET}.info" ]; then
-        if [ -z "$IS_DEP" ]; then
-            sed -i 's/^MANUAL="0"/MANUAL="1"/' "$DB_DIR/${TARGET}.info"
-            ok "package '$TARGET' is already installed"
-        fi
-        return 0
-    fi
-
-    local LINE=$(awk -F'\t' -v pkg="$TARGET" '$1 == pkg { print $0; exit }' "${INDEX_DIR}/META.map")
-    [ -z "$LINE" ] && { err "package '$TARGET' not found"; return 1; }
-
-    local FOUND_REPO=$(echo "$LINE" | cut -f2) APK_VER=$(echo "$LINE" | cut -f3)
-    local RESOLVED_DEPS=$(resolve_deps_list "$(echo "$LINE" | cut -f4)") APK_DESC=$(echo "$LINE" | cut -f5)
-
-    if [ -z "$IS_DEP" ]; then
-        QUEUE_LIST=""
-        collect_tree "$TARGET"
-        local TOTAL=$(echo "$QUEUE_LIST" | wc -w)
-        msg "resolving $TARGET ($TOTAL package(s))"
-        [ "$TOTAL" -gt 1 ] && parallel_prefetch "$QUEUE_LIST" "$TOTAL"
-
-        local STEP=0
-        for item in $QUEUE_LIST; do
-            STEP=$((STEP + 1))
-            local DEP_FLAG="1"
-            [ "$item" = "$TARGET" ] && DEP_FLAG="2"
-            draw_bar "$STEP" "$TOTAL" "installing" "$item"
-            install_one "$item" "$DEP_FLAG" "$FORCE" >/dev/null
-        done
-        draw_bar "$TOTAL" "$TOTAL" "installed" "$TARGET"
-        echo ""
-        return 0
-    fi
-
-    local APK_FILE="${TARGET}-${APK_VER}.apk"
-    if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
-        fetch_file "${CACHE_DIR}/${APK_FILE}" "${MIRROR_HOST}${BASE_PATH}/${FOUND_REPO}/${ARCH}/${APK_FILE}" || {
-            rm -f "${CACHE_DIR}/${APK_FILE}"; return 1;
-        }
-    fi
-
-    local TMP_DIR=$(mktemp -d)
-    tar -xzf "${CACHE_DIR}/${APK_FILE}" -C "$TMP_DIR" 2>/dev/null || true
-    rm -f "$TMP_DIR"/.PKGINFO "$TMP_DIR"/.SIGN* "$TMP_DIR"/.pre-install "$TMP_DIR"/.post-install
-
-    local MANUAL_FLAG="1"
-    [ "$IS_DEP" = "1" ] && MANUAL_FLAG="0"
-
-    cd "$TMP_DIR"
-    find . \( -type f -o -type l \) | sed 's|^\.||' > "$DB_DIR/${TARGET}.files"
-    cat << INFO_EOF > "$DB_DIR/${TARGET}.info"
-NAME="$TARGET"
-VERSION="$APK_VER"
-REPO="$FOUND_REPO"
-MANUAL="$MANUAL_FLAG"
-DEPS="$RESOLVED_DEPS"
-DESC="$APK_DESC"
-INFO_EOF
-    cp -a ./* / 2>/dev/null || true
-    cd /
-    rm -rf "$TMP_DIR" "${CACHE_DIR}/${APK_FILE}"
+    printf "\033[1mdependencies:\033[0m %s\n" "$(echo "$LINE" | cut -f4)"
 }
 
 install_many() {
     [ $# -eq 0 ] && usage
-    for pkg in "$@"; do install_one "$pkg"; done
+    ensure_index
+
+    local PLAN_FILE=$(mktemp /tmp/kespkg_plan.XXXXXX)
+    if ! resolve_tree_fast "$@" > "$PLAN_FILE"; then
+        rm -f "$PLAN_FILE"
+        err "one or more packages not found in repository"
+        exit 1
+    fi
+
+    for req in "$@"; do
+        if [ -f "$DB_DIR/${req}.info" ]; then
+            sed -i 's/^MANUAL="0"/MANUAL="1"/' "$DB_DIR/${req}.info"
+        fi
+    done
+
+    local TOTAL=$(wc -l < "$PLAN_FILE" | tr -d ' ')
+    if [ "$TOTAL" -eq 0 ]; then
+        rm -f "$PLAN_FILE"
+        ok "all requested packages are already installed"
+        return 0
+    fi
+
+    msg "installing $TOTAL package(s)..."
+
+    # Phase 1: 8-thread parallel download
+    local DONE=0 JOBS=0
+    while IFS='	' read -r PKG REPO VER MAN DEPS DESC; do
+        local APK_FILE="${PKG}-${VER}.apk"
+        if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
+            fetch_file "${CACHE_DIR}/${APK_FILE}" "${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/${APK_FILE}" &
+            JOBS=$((JOBS + 1))
+            if [ "$JOBS" -ge 8 ]; then
+                wait; DONE=$((DONE + JOBS)); JOBS=0
+                draw_bar "$DONE" "$TOTAL" "downloading" "$PKG"
+            fi
+        else
+            DONE=$((DONE + 1))
+            draw_bar "$DONE" "$TOTAL" "cached" "$PKG"
+        fi
+    done < "$PLAN_FILE"
+
+    if [ "$JOBS" -gt 0 ]; then
+        wait; DONE=$((DONE + JOBS))
+        draw_bar "$TOTAL" "$TOTAL" "downloading" "complete"
+    fi
+    echo ""
+
+    # Phase 2: Extract, run package scripts & register metadata
+    local STEP=0
+    while IFS='	' read -r PKG REPO VER MAN DEPS DESC; do
+        STEP=$((STEP + 1))
+        draw_bar "$STEP" "$TOTAL" "installing" "$PKG"
+
+        local APK_FILE="${PKG}-${VER}.apk"
+        if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
+            rm -f "$PLAN_FILE"
+            echo ""
+            err "failed to download $APK_FILE"
+            exit 1
+        fi
+
+        local TMP_DIR=$(mktemp -d)
+        tar -xzf "${CACHE_DIR}/${APK_FILE}" -C "$TMP_DIR" 2>/dev/null || true
+
+        [ -f "$TMP_DIR/.pre-install" ] && sh "$TMP_DIR/.pre-install" "$VER" >/dev/null 2>&1 || true
+
+        local POST_SCRIPT=""
+        if [ -f "$TMP_DIR/.post-install" ]; then
+            POST_SCRIPT=$(mktemp /tmp/kespost.XXXXXX)
+            cp "$TMP_DIR/.post-install" "$POST_SCRIPT"
+        fi
+
+        rm -f "$TMP_DIR"/.PKGINFO "$TMP_DIR"/.SIGN* "$TMP_DIR"/.pre-install "$TMP_DIR"/.post-install "$TMP_DIR"/.trigger
+
+        cd "$TMP_DIR"
+        find . \( -type f -o -type l \) | sed 's|^\.||' > "$DB_DIR/${PKG}.files"
+        cat << INFO_EOF > "$DB_DIR/${PKG}.info"
+NAME="$PKG"
+VERSION="$VER"
+REPO="$REPO"
+MANUAL="$MAN"
+DEPS="$DEPS"
+DESC="$DESC"
+INFO_EOF
+        cp -a ./* / 2>/dev/null || true
+        cd /
+
+        if [ -n "$POST_SCRIPT" ]; then
+            sh "$POST_SCRIPT" "$VER" >/dev/null 2>&1 || true
+            rm -f "$POST_SCRIPT"
+        fi
+
+        rm -rf "$TMP_DIR" "${CACHE_DIR}/${APK_FILE}"
+    done < "$PLAN_FILE"
+
+    draw_bar "$TOTAL" "$TOTAL" "installed" "$*"
+    echo ""
+    rm -f "$PLAN_FILE"
 }
 
 remove_pkg() {
     local NAME="$1"
     [ -z "$NAME" ] && usage
     [ ! -f "$DB_DIR/${NAME}.files" ] && { err "'$NAME' is not installed"; exit 1; }
-    local TOTAL=$(wc -l < "$DB_DIR/${NAME}.files") CUR=0
+    local TOTAL=$(wc -l < "$DB_DIR/${NAME}.files" | tr -d ' ') CUR=0
     while IFS= read -r FILE; do
         CUR=$((CUR + 1))
         if [ -n "$FILE" ] && [ -e "$FILE" -o -L "$FILE" ]; then
             rm -f "$FILE"
             rmdir -p "$(dirname "$FILE")" 2>/dev/null || true
         fi
-        [ $((CUR % 10)) -eq 0 ] && draw_bar "$CUR" "$TOTAL" "removing" "$NAME"
+        [ $((CUR % 15)) -eq 0 ] && draw_bar "$CUR" "$TOTAL" "removing" "$NAME"
     done < "$DB_DIR/${NAME}.files"
     rm -f "$DB_DIR/${NAME}.files" "$DB_DIR/${NAME}.info"
     draw_bar "$TOTAL" "$TOTAL" "removed" "$NAME"
@@ -303,18 +331,21 @@ autoremove_pkgs() {
 
 upgrade_pkgs() {
     update_repo
-    local UPDATED=0
+    local TO_UP=""
     for info in "$DB_DIR"/*.info; do
         [ -e "$info" ] || { ok "no packages installed"; return; }
-        NAME=""; VERSION=""; MANUAL=""; . "$info"
+        NAME=""; VERSION=""; . "$info"
         local NEW_VER=$(awk -F'\t' -v pkg="$NAME" '$1 == pkg { print $3; exit }' "${INDEX_DIR}/META.map")
         if [ -n "$NEW_VER" ] && [ "$NEW_VER" != "$VERSION" ]; then
-            local DEP_FLAG="0"; [ "$MANUAL" = "0" ] && DEP_FLAG="1"
-            install_one "$NAME" "$DEP_FLAG" "1"
-            UPDATED=$((UPDATED + 1))
+            rm -f "$DB_DIR/${NAME}.info"
+            TO_UP="$TO_UP $NAME"
         fi
     done
-    [ "$UPDATED" -eq 0 ] && ok "all packages up to date"
+    if [ -n "$TO_UP" ]; then
+        install_many $TO_UP
+    else
+        ok "all packages up to date"
+    fi
 }
 
 search_pkgs() {

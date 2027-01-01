@@ -6,12 +6,12 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-WPA_CONF="/etc/wpa_supplicant/wpa_supplicant.conf"
-UI_BIN="dialog --ascii-lines"
+export TERMINFO=/etc/terminfo
+[ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
 
-msg() { printf "\033[1;36m::\033[0m \033[1m%s\033[0m\n" "$1"; }
-ok()  { printf "\033[1;32m->\033[0m %s\n" "$1"; }
-err() { printf "\033[1;31m!!\033[0m %s\n" "$1" >&2; }
+WPA_CONF="/etc/wpa_supplicant/wpa_supplicant.conf"
+BACKTITLE="KestrelLinux 2.8 Network Manager -- https://github.com/xfcruger/kestrellinux"
+UI="dialog --ascii-lines --colors --backtitle"
 
 ensure_tools() {
     local MISSING=""
@@ -20,10 +20,9 @@ ensure_tools() {
     command -v iw >/dev/null 2>&1 || MISSING="$MISSING iw"
 
     if [ -n "$MISSING" ]; then
-        msg "installing network TUI dependencies:$MISSING"
-        kespkg install $MISSING || { err "failed to install dependencies"; exit 1; }
+        printf "\033[1;36m::\033[0m installing network tools:%s\n" "$MISSING"
+        kespkg install $MISSING || exit 1
     fi
-    UI_BIN="dialog"
 }
 
 get_wifi_iface() {
@@ -36,12 +35,14 @@ get_wifi_iface() {
 wifi_connect_menu() {
     local WDEV=$(get_wifi_iface)
     if [ -z "$WDEV" ]; then
-        $UI_BIN --title "kesnet — Wi-Fi" --msgbox "No wireless (Wi-Fi) network adapter detected on this machine." 8 54
+        $UI "$BACKTITLE" --title "Wi-Fi" \
+            --msgbox "\n\Z1No wireless (Wi-Fi) network adapter detected on this machine.\Zn" 8 58
         return 1
     fi
 
     ip link set "$WDEV" up 2>/dev/null || true
-    $UI_BIN --title "kesnet — Scanning" --infobox "Scanning Wi-Fi networks on $WDEV..." 5 46
+    $UI "$BACKTITLE" --title "Scanning" \
+        --infobox "\nScanning Wi-Fi networks on \Z4$WDEV\Zn..." 6 48
 
     local SCAN_RAW=$(iw dev "$WDEV" scan 2>/dev/null | awk '
         /^BSS / {
@@ -55,7 +56,8 @@ wifi_connect_menu() {
     ' | sort -u)
 
     if [ -z "$SCAN_RAW" ]; then
-        $UI_BIN --title "kesnet — Wi-Fi" --msgbox "No Wi-Fi networks found in range." 7 44
+        $UI "$BACKTITLE" --title "Wi-Fi" \
+            --msgbox "\nNo Wi-Fi networks found in range." 7 44
         return 1
     fi
 
@@ -70,7 +72,7 @@ wifi_connect_menu() {
 
     if [ ! -s "$TMP_LIST" ]; then
         rm -f "$TMP_LIST"
-        $UI_BIN --title "kesnet — Wi-Fi" --msgbox "No named SSIDs broadcast nearby." 7 44
+        $UI "$BACKTITLE" --title "Wi-Fi" --msgbox "\nNo named SSIDs broadcast nearby." 7 44
         return 1
     fi
 
@@ -80,10 +82,9 @@ wifi_connect_menu() {
     done < "$TMP_LIST"
 
     local CHOICE
-    CHOICE=$($UI_BIN --clear --title "kesnet — Select Wi-Fi ($WDEV)" \
-        --menu "Choose a wireless network to connect:" 16 58 8 "$@" 3>&1 1>&2 2>&3)
-    local RET=$?
-    [ $RET -ne 0 ] && { rm -f "$TMP_LIST"; return 0; }
+    CHOICE=$($UI "$BACKTITLE" --title " Select Wi-Fi ($WDEV) " \
+        --menu "Use UP and DOWN keys to navigate menus. Use TAB to switch buttons." 17 64 8 "$@" 3>&1 1>&2 2>&3)
+    [ $? -ne 0 ] && { rm -f "$TMP_LIST"; return 0; }
 
     local SEL_SSID=$(awk -F'|' -v n="$CHOICE" '$1 == n {print $2}' "$TMP_LIST")
     local SEL_SEC=$(awk -F'|' -v n="$CHOICE" '$1 == n {print $3}' "$TMP_LIST")
@@ -91,12 +92,13 @@ wifi_connect_menu() {
 
     local PASS=""
     if [ "$SEL_SEC" != "OPEN" ]; then
-        PASS=$($UI_BIN --clear --title "kesnet — Password" \
-            --insecure --passwordbox "Enter Wi-Fi password for:\n$SEL_SSID" 10 50 3>&1 1>&2 2>&3)
+        PASS=$($UI "$BACKTITLE" --title "Wi-Fi Password" \
+            --insecure --passwordbox "\nEnter Wi-Fi password for:\n\Z4$SEL_SSID\Zn" 10 52 3>&1 1>&2 2>&3)
         [ $? -ne 0 ] && return 0
     fi
 
-    $UI_BIN --title "kesnet — Connecting" --infobox "Connecting to $SEL_SSID..." 5 46
+    $UI "$BACKTITLE" --title "Connecting" \
+        --infobox "\nConnecting to \Z4$SEL_SSID\Zn..." 6 48
 
     mkdir -p "$(dirname "$WPA_CONF")"
     cat << EOF > "$WPA_CONF"
@@ -124,9 +126,11 @@ EOF
 
     local NEW_IP=$(ip -4 addr show "$WDEV" | awk '/inet / {sub(/\/.*/, "", $2); print $2; exit}')
     if [ -n "$NEW_IP" ]; then
-        $UI_BIN --title "kesnet — Connected" --msgbox "Successfully connected to $SEL_SSID!\n\nInterface: $WDEV\nIP Address: $NEW_IP" 9 50
+        $UI "$BACKTITLE" --title "Connected" \
+            --msgbox "\nSuccessfully connected to \Z4$SEL_SSID\Zn!\n\n  Interface  : $WDEV\n  IP Address : \Z2$NEW_IP\Zn" 10 52
     else
-        $UI_BIN --title "kesnet — Error" --msgbox "Failed to obtain IP address from $SEL_SSID.\nCheck password or router DHCP." 9 52
+        $UI "$BACKTITLE" --title "Connection Failed" \
+            --msgbox "\n\Z1Failed to obtain IP address from $SEL_SSID.\Zn\nCheck password or router DHCP." 9 54
     fi
 }
 ethernet_menu() {
@@ -135,33 +139,60 @@ ethernet_menu() {
         local DNAME=$(basename "$dev")
         [ "$DNAME" = "lo" ] || [ -d "$dev/wireless" ] && continue
         local STATE=$(cat "$dev/operstate" 2>/dev/null || echo "down")
-        set -- "$@" "$DNAME" "Wired Ethernet ($STATE)"
+        local MAC=$(cat "$dev/address" 2>/dev/null || echo "00:00:00:00:00:00")
+        set -- "$@" "$DNAME" "$MAC ($STATE)"
     done
 
     if [ $# -eq 0 ]; then
-        $UI_BIN --title "kesnet — Ethernet" --msgbox "No wired Ethernet adapters found." 7 44
+        $UI "$BACKTITLE" --title "Ethernet" \
+            --msgbox "\nNo wired Ethernet adapters found." 7 44
         return 0
     fi
 
     local ETH_DEV
-    ETH_DEV=$($UI_BIN --clear --title "kesnet — Wired Network" \
-        --menu "Select Ethernet interface for DHCP:" 13 52 5 "$@" 3>&1 1>&2 2>&3)
-    [ $? -ne 0 ] && return 0
+    ETH_DEV=$($UI "$BACKTITLE" --title " Select the network interface to configure " \
+        --menu "Use UP and DOWN keys to navigate menus. Use TAB to switch between buttons and ENTER to select." 15 68 5 "$@" 3>&1 1>&2 2>&3) || return 0
 
-    $UI_BIN --title "kesnet — DHCP" --infobox "Requesting IP via DHCP on $ETH_DEV..." 5 46
+    local MODE
+    MODE=$($UI "$BACKTITLE" --title "Configure $ETH_DEV" \
+        --menu "Choose IP configuration method:" 12 56 2 \
+        "dhcp"   "Automatic IP via DHCP (Recommended)" \
+        "static" "Manual Static IPv4 address" 3>&1 1>&2 2>&3) || return 0
+
     ip link set "$ETH_DEV" up 2>/dev/null || true
-    udhcpc -i "$ETH_DEV" -t 5 -n -q >/dev/null 2>&1
+
+    if [ "$MODE" = "dhcp" ]; then
+        $UI "$BACKTITLE" --title "DHCP" \
+            --infobox "\nRequesting IP via DHCP on \Z4$ETH_DEV\Zn..." 6 48
+        udhcpc -i "$ETH_DEV" -t 5 -n -q >/dev/null 2>&1
+    else
+        local S_IP S_GW S_DNS
+        S_IP=$($UI "$BACKTITLE" --title "Static IP ($ETH_DEV)" \
+            --inputbox "\nEnter IPv4 address with CIDR mask:" 10 50 "192.168.1.100/24" 3>&1 1>&2 2>&3) || return 0
+        S_GW=$($UI "$BACKTITLE" --title "Default Gateway" \
+            --inputbox "\nEnter Gateway IPv4 address:" 10 50 "192.168.1.1" 3>&1 1>&2 2>&3) || return 0
+        S_DNS=$($UI "$BACKTITLE" --title "DNS Server" \
+            --inputbox "\nEnter primary DNS server:" 10 50 "1.1.1.1" 3>&1 1>&2 2>&3) || return 0
+
+        ip addr flush dev "$ETH_DEV" 2>/dev/null || true
+        ip addr add "$S_IP" dev "$ETH_DEV"
+        ip route del default 2>/dev/null || true
+        [ -n "$S_GW" ] && ip route add default via "$S_GW"
+        [ -n "$S_DNS" ] && printf "nameserver %s\nnameserver 8.8.8.8\n" "$S_DNS" > /etc/resolv.conf
+    fi
 
     local ETH_IP=$(ip -4 addr show "$ETH_DEV" | awk '/inet / {sub(/\/.*/, "", $2); print $2; exit}')
     if [ -n "$ETH_IP" ]; then
-        $UI_BIN --title "kesnet — Connected" --msgbox "Interface: $ETH_DEV\nIP Address: $ETH_IP" 8 44
+        $UI "$BACKTITLE" --title "Connected" \
+            --msgbox "\nInterface  : \Z4$ETH_DEV\Zn\nIP Address : \Z2$ETH_IP\Zn" 9 46
     else
-        $UI_BIN --title "kesnet — Error" --msgbox "DHCP lease failed on $ETH_DEV.\nCheck network cable." 8 44
+        $UI "$BACKTITLE" --title "Error" \
+            --msgbox "\n\Z1Failed to configure IP on $ETH_DEV.\Zn" 8 48
     fi
 }
 
 status_menu() {
-    local INFO=""
+    local INFO="\n"
     for dev in /sys/class/net/*; do
         local DNAME=$(basename "$dev")
         [ "$DNAME" = "lo" ] && continue
@@ -169,40 +200,41 @@ status_menu() {
         local IP4=$(ip -4 addr show "$DNAME" | awk '/inet / {print $2; exit}')
         local TYPE="Ethernet"
         [ -d "$dev/wireless" ] && TYPE="Wi-Fi"
-        INFO="${INFO}${DNAME} (${TYPE}) — ${STATE}\n  IPv4: ${IP4:-none}\n\n"
+        INFO="${INFO}  \Z4${DNAME}\Zn (${TYPE}) - ${STATE}\n    IPv4: \Z2${IP4:-none}\Zn\n\n"
     done
     local GW=$(ip route | awk '/default/ {print $3; exit}')
     local DNS=$(awk '/nameserver/ {printf "%s ", $2}' /etc/resolv.conf)
-    INFO="${INFO}Gateway: ${GW:-none}\nDNS: ${DNS:-none}"
+    INFO="${INFO}  Gateway : ${GW:-none}\n  DNS     : ${DNS:-none}"
 
-    $UI_BIN --clear --title "kesnet — Network Status" --msgbox "$INFO" 15 54
+    $UI "$BACKTITLE" --title " Network Status & IP " --msgbox "$INFO" 16 58
 }
 
 disconnect_wifi() {
     killall wpa_supplicant 2>/dev/null || true
     local WDEV=$(get_wifi_iface)
     [ -n "$WDEV" ] && ip addr flush dev "$WDEV" 2>/dev/null || true
-    $UI_BIN --title "kesnet — Disconnected" --msgbox "Wi-Fi disconnected." 7 36
+    $UI "$BACKTITLE" --title "Disconnected" --msgbox "\nWi-Fi disconnected." 7 38
 }
 
 ensure_tools
 
 while true; do
-    MAIN_CHOICE=$($UI_BIN --clear --title "kesnet — Network Manager" \
-        --menu "Select an action:" 15 54 5 \
-        "1" "Connect to a Wi-Fi network" \
-        "2" "Configure Wired Ethernet (DHCP)" \
-        "3" "View Network Status & IP" \
-        "4" "Disconnect Wi-Fi" \
-        "5" "Quit" 3>&1 1>&2 2>&3)
+    MAIN_CHOICE=$($UI "$BACKTITLE" --title " KestrelLinux Network Menu " \
+        --cancel-label "Exit" \
+        --menu "Use UP and DOWN keys to navigate menus. Use TAB to switch between buttons and ENTER to select." 17 70 5 \
+        "Wi-Fi"      "Scan and connect to a wireless network" \
+        "Ethernet"   "Configure wired Ethernet (DHCP or Static IP)" \
+        "Status"     "View active interfaces, IP addresses & DNS" \
+        "Disconnect" "Disconnect active Wi-Fi connection" \
+        "Exit"       "Exit network manager" 3>&1 1>&2 2>&3)
 
     [ $? -ne 0 ] && break
     case "$MAIN_CHOICE" in
-        1) wifi_connect_menu ;;
-        2) ethernet_menu ;;
-        3) status_menu ;;
-        4) disconnect_wifi ;;
-        5) break ;;
+        Wi-Fi)      wifi_connect_menu ;;
+        Ethernet)   ethernet_menu ;;
+        Status)     status_menu ;;
+        Disconnect) disconnect_wifi ;;
+        Exit)       break ;;
     esac
 done
 

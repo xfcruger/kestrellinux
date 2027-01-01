@@ -1,5 +1,7 @@
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export TERM=xterm-256color
+export TERMINFO=/etc/terminfo
+[ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
 
 if [ "$(id -u)" -eq 0 ]; then
     export PS1='\[\033[1;31m\]\u\[\033[0m\]@\[\033[1m\]\h\[\033[0m\]:\[\033[1;36m\]\w\[\033[0m\]# '

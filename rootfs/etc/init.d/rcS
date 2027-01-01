@@ -1,7 +1,7 @@
 #!/bin/sh
 
 mount -a 2>/dev/null || true
-mkdir -p /tmp /root /var/run
+mkdir -p /tmp /root /var/run /var/log
 chmod 1777 /tmp
 
 hostname -F /etc/hostname 2>/dev/null || true
@@ -32,18 +32,20 @@ done
 
 ntpd -q -p pool.ntp.org >/dev/null 2>&1 &
 
+# Start enabled background services
+[ -x /usr/bin/kessvc ] && /usr/bin/kessvc boot &
+
 clear
 if ! grep -q "root=" /proc/cmdline; then
 cat << 'EOF'
   _  __         _            _ _     _                  
-
  | |/ /___  ___| |_ _ __ ___| | |   (_)_ __  _   ___  __
  | ' // _ \/ __| __| '__/ _ \ | |   | | '_ \| | | \ \/ /
  | . \  __/\__ \ |_| | |  __/ | |___| | | | | |_| |>  < 
  |_|\_\___||___/\__|_|  \___|_|_____|_|_| |_|\__,_/_/\_\
                                                         
-        Welcome to KestrelLinux 2.1! (Minimal x86_64)
-        Commands: kespkg (pkg), kesinstall, poweroff, reboot
+    Welcome to KestrelLinux 2.1! (Minimal x86_64)
+    Commands: kespkg (pkg), kesinstall, kessvc, poweroff, reboot
 
 EOF
 fi

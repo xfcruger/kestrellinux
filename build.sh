@@ -169,7 +169,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
 
-menuentry "KestrelLinux 2.6 (x86_64)" {
+menuentry "KestrelLinux 2.7 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

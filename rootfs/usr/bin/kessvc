@@ -12,7 +12,10 @@ esac
 
 ENABLED_FILE="/etc/kessvc.enabled"
 PID_DIR="/var/run/kessvc"
-mkdir -p "$PID_DIR" && touch "$ENABLED_FILE"
+
+if [ "$(id -u)" -eq 0 ]; then
+    mkdir -p "$PID_DIR" && touch "$ENABLED_FILE"
+fi
 
 usage() {
     printf "\033[1mkessvc\033[0m — KestrelLinux Service Manager\n"
@@ -34,7 +37,10 @@ get_svc_cmd() {
     case "$1" in
         sshd)
             mkdir -p /var/run/sshd /etc/ssh
-            [ ! -f /etc/ssh/ssh_host_ed25519_key ] && ssh-keygen -A >/dev/null 2>&1
+            if [ ! -f /etc/ssh/ssh_host_ed25519_key ]; then
+                command -v ssh-keygen >/dev/null 2>&1 || kespkg install openssh-keygen >/dev/null 2>&1
+                ssh-keygen -A >/dev/null 2>&1
+            fi
             echo "/usr/sbin/sshd -D"
             ;;
         nginx)          mkdir -p /run/nginx /var/log/nginx; echo "/usr/sbin/nginx -g 'daemon off;'" ;;
@@ -51,8 +57,8 @@ is_running() {
     local PID_FILE="$PID_DIR/${1}.pid"
     if [ -f "$PID_FILE" ]; then
         local PID=$(cat "$PID_FILE")
-        [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null && return 0
-        rm -f "$PID_FILE"
+        [ -n "$PID" ] && [ -d "/proc/$PID" ] && return 0
+        [ "$(id -u)" -eq 0 ] && rm -f "$PID_FILE"
     fi
     return 1
 }
@@ -68,7 +74,7 @@ start_svc() {
     echo "$PID" > "$PID_DIR/${SVC}.pid"
     sleep 0.2
 
-    if kill -0 "$PID" 2>/dev/null; then
+    if [ -d "/proc/$PID" ]; then
         printf "\033[1;32m->\033[0m started %s (pid %s)\n" "$SVC" "$PID"
     else
         rm -f "$PID_DIR/${SVC}.pid"
@@ -84,7 +90,7 @@ stop_svc() {
     local PID=$(cat "$PID_DIR/${SVC}.pid")
     kill "$PID" 2>/dev/null || true
     sleep 0.2
-    kill -0 "$PID" 2>/dev/null && kill -9 "$PID" 2>/dev/null || true
+    [ -d "/proc/$PID" ] && kill -9 "$PID" 2>/dev/null || true
     rm -f "$PID_DIR/${SVC}.pid"
     printf "\033[1;32m->\033[0m stopped %s\n" "$SVC"
 }
@@ -112,7 +118,7 @@ disable_svc() {
 }
 
 list_svcs() {
-    local ALL_SVCS=$( (cat "$ENABLED_FILE"; ls "$PID_DIR"/*.pid 2>/dev/null | xargs -r -n1 basename | sed 's/\.pid$//') | sort -u )
+    local ALL_SVCS=$( (cat "$ENABLED_FILE" 2>/dev/null; ls "$PID_DIR"/*.pid 2>/dev/null | xargs -r -n1 basename | sed 's/\.pid$//') | sort -u )
     [ -z "$ALL_SVCS" ] && { printf "\033[2m(no services configured)\033[0m\n"; return 0; }
     printf "\033[1m%-18s %-12s %s\033[0m\n" "SERVICE" "STATUS" "BOOT"
     for SVC in $ALL_SVCS; do
@@ -125,6 +131,7 @@ list_svcs() {
 }
 
 boot_svcs() {
+    [ ! -f "$ENABLED_FILE" ] && return 0
     while IFS= read -r SVC; do
         [ -z "$SVC" ] && continue
         case "$SVC" in \#*) continue ;; esac

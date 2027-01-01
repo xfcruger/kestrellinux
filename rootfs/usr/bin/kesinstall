@@ -20,7 +20,7 @@ read_secret() {
 }
 
 clear
-printf "\033[1mkesinstall\033[0m — KestrelLinux 2.4 System Installer\n"
+printf "\033[1mkesinstall\033[0m — KestrelLinux 2.5 System Installer\n"
 
 # --- STEP 1: Target Disk ---
 msg "[1/6] target disk"
@@ -227,7 +227,7 @@ if [ "$BOOT_MODE" = "UEFI" ]; then
     mount "$EFI_PART" /mnt/target/boot/efi
 fi
 
-msg "[3/5] copying KestrelLinux 2.3 base system"
+msg "[3/5] copying KestrelLinux 2.5 base system"
 mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home
 chmod 1777 /mnt/target/tmp
 
@@ -337,4 +337,4 @@ rmdir /mnt/target 2>/dev/null || true
 sync
 
 echo ""
-ok "KestrelLinux 2.3 installed successfully — remove Live CD and run 'reboot -f'"
+ok "KestrelLinux 2.5 installed successfully — remove Live CD and run 'reboot -f'"

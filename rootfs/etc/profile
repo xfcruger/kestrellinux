@@ -1,14 +1,12 @@
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export TERM=xterm-256color
 
-# Smart prompt: red for root, green for regular user
 if [ "$(id -u)" -eq 0 ]; then
     export PS1='\[\033[1;31m\]\u\[\033[0m\]@\[\033[1m\]\h\[\033[0m\]:\[\033[1;36m\]\w\[\033[0m\]# '
 else
-    export PS1='\[\033[1;32m\]\u\[\033[0m\]@\[\033[1m\]\h\[\033[0m\]:\[\033[1;36m\]\w\[\033[0m\]\$ '
+    export PS1='\[\033[1;31m\]\u\[\033[0m\]@\[\033[1m\]\h\[\033[0m\]:\[\033[1;36m\]\w\[\033[0m\]\$ '
 fi
 
-# KestrelLinux 2.4 short command aliases
 alias pkg='kespkg'
 alias install='kespkg install'
 alias remove='kespkg remove'
@@ -16,6 +14,7 @@ alias update='kespkg update'
 alias upgrade='kespkg upgrade'
 alias search='kespkg search'
 
+alias net='kesnet'
 alias svc='kessvc'
 alias web='kesweb'
 alias hw='keshw'

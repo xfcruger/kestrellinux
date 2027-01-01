@@ -144,9 +144,7 @@ else
     make -j$(nproc) CC="gcc -std=gnu11 -Wno-error=unterminated-string-initialization" bzImage
     cp arch/x86/boot/bzImage "${CACHE_DIR}/vmlinuz-${KERNEL_VER}"
     cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
-fi
-
-echo "=== [3/6] Building Static BusyBox ${BUSYBOX_VER} ==="
+fiecho "=== [3/6] Building Static BusyBox ${BUSYBOX_VER} ==="
 if [ -d "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}" ]; then
     echo "-> Using cached BusyBox!"
     cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"
@@ -168,7 +166,7 @@ else
     cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"
 fi
 
-echo "=== [4/6] Integrating musl libc, offline TUI & Wi-Fi stack ==="
+echo "=== [4/6] Integrating musl libc, offline TUI & compact Wi-Fi stack ==="
 cd "${WORK_DIR}"
 if [ ! -s "${CACHE_DIR}/APKINDEX.main" ]; then
     rm -f "${CACHE_DIR}/APKINDEX.main" "${CACHE_DIR}/APKINDEX.tar.gz"
@@ -177,7 +175,7 @@ if [ ! -s "${CACHE_DIR}/APKINDEX.main" ]; then
     mv "${WORK_DIR}/APKINDEX" "${CACHE_DIR}/APKINDEX.main"
 fi
 
-PREINSTALL_PKGS="musl ncurses-terminfo-base ncurses-libs dialog libnl3 iw libcrypto3 libssl3 dbus-libs pcsc-lite-libs wpa_supplicant"
+PREINSTALL_PKGS="musl ncurses-terminfo-base libncursesw ncurses-libs dialog libnl3 iw libcrypto3 libssl3 dbus-libs pcsc-lite-libs wpa_supplicant"
 for P in $PREINSTALL_PKGS; do
     P_VER=$(awk -v pkg="$P" '$0 == "P:"pkg { f=1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f=0 }' "${CACHE_DIR}/APKINDEX.main")
     if [ -n "$P_VER" ]; then
@@ -190,8 +188,7 @@ for P in $PREINSTALL_PKGS; do
     fi
 done
 
-ALL_FW="linux-firmware-iwlwifi linux-firmware-rtw88 linux-firmware-rtw89 linux-firmware-rtl_nic linux-firmware-ath10k linux-firmware-ath11k linux-firmware-mediatek linux-firmware-brcm"
-for FW_PKG in $ALL_FW; do
+for FW_PKG in linux-firmware-iwlwifi linux-firmware-rtw88 linux-firmware-rtw89; do
     FW_VER=$(awk -v pkg="$FW_PKG" '$0 == "P:"pkg { f=1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f=0 }' "${CACHE_DIR}/APKINDEX.main")
     if [ -n "$FW_VER" ]; then
         FW_APK="${FW_PKG}-${FW_VER}.apk"

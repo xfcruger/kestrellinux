@@ -586,6 +586,13 @@ autoremove_pkgs() {
 }
 
 upgrade_pkgs() {
+    local YES_FLAG=""
+    for arg in "$@"; do
+        case "$arg" in
+            -y|--yes) YES_FLAG="-y" ;;
+        esac
+    done
+
     update_repo
     msg "Checking for package upgrades..."
     local TO_UP=""
@@ -603,7 +610,7 @@ upgrade_pkgs() {
         fi
     done
     if [ -n "$TO_UP" ]; then
-        install_many $TO_UP
+        install_many $YES_FLAG $TO_UP
     else
         ok "all packages are up to date"
     fi
@@ -660,7 +667,7 @@ case "$CMD" in
     info-remote|show) info_remote "$1" ;;
     tree)             tree_pkg "$1" ;;
     install|add)      install_many "$@" ;;
-    upgrade)          upgrade_pkgs ;;
+    upgrade)          upgrade_pkgs "$@" ;;
     remove|del)       remove_pkg "$1" ;;
     autoremove)       autoremove_pkgs ;;
     hold)             hold_pkgs "$@" ;;

@@ -65,6 +65,8 @@ else
     scripts/config --enable SATA_AHCI
     scripts/config --enable VMWARE_PVSCSI
     scripts/config --enable USB_STORAGE
+    scripts/config --enable XFS_FS
+    scripts/config --enable BTRFS_FS
 
     # --- 3. Сжатая оперативная память (ZRAM) ---
     scripts/config --enable ZSMALLOC

@@ -1,322 +1,386 @@
 #!/bin/sh
 
 if [ "$(id -u)" -ne 0 ]; then
-    printf "\033[1;31m!!\033[0m kesinstall must be run as root\n" >&2
+    printf "\033[1;31m!!\033[0m kesinst must be run as root\n" >&2
     exit 1
 fi
 
 set -e
 
-msg()  { printf "\n\033[1;36m::\033[0m \033[1m%s\033[0m\n" "$1"; }
-step() { printf "\033[1;36m..\033[0m %s\n" "$1"; }
-ok()   { printf "\033[1;32m->\033[0m %s\n" "$1"; }
-err()  { printf "\033[1;31m!!\033[0m %s\n" "$1" >&2; }
+UI="dialog"
 
-read_secret() {
-    stty -echo 2>/dev/null || true
-    read -r "$1"
-    stty echo 2>/dev/null || true
-    echo ""
+ensure_installer_deps() {
+    local NEED=""
+    command -v dialog >/dev/null 2>&1 || NEED="$NEED dialog"
+    command -v e2fsprogs >/dev/null 2>&1 || command -v mkfs.ext4 >/dev/null 2>&1 || NEED="$NEED e2fsprogs"
+    command -v sfdisk >/dev/null 2>&1 || NEED="$NEED sfdisk"
+    command -v cfdisk >/dev/null 2>&1 || NEED="$NEED cfdisk"
+    command -v lsblk >/dev/null 2>&1 || NEED="$NEED lsblk"
+    command -v grub-install >/dev/null 2>&1 || NEED="$NEED grub"
+
+    if [ -d /sys/firmware/efi ]; then
+        BOOT_MODE="UEFI"
+        command -v mkfs.vfat >/dev/null 2>&1 || NEED="$NEED dosfstools"
+        [ -d /usr/lib/grub/x86_64-efi ] || NEED="$NEED grub-efi"
+        command -v efibootmgr >/dev/null 2>&1 || NEED="$NEED efibootmgr"
+    else
+        BOOT_MODE="BIOS"
+        [ -d /usr/lib/grub/i386-pc ] || NEED="$NEED grub-bios"
+    fi
+
+    if [ -n "$NEED" ]; then
+        printf "\033[1;36m::\033[0m installing installer components:%s\n" "$NEED"
+        kespkg install $NEED
+    fi
 }
 
-clear
-printf "\033[1mkesinstall\033[0m — KestrelLinux 2.7 System Installer\n"
-
-# --- STEP 1: Target Disk ---
-msg "[1/6] target disk"
-fdisk -l 2>/dev/null | grep "^Disk /dev/" || printf "\033[2m  (no disks found)\033[0m\n"
-printf "enter target disk (e.g. /dev/sda or /dev/nvme0n1): "
-read -r DISK
-[ ! -b "$DISK" ] && { err "block device '$DISK' not found"; exit 1; }
-
-# --- STEP 2: System Hostname ---
-msg "[2/6] hostname"
-printf "enter hostname [default: kestrellinux]: "
-read -r NEW_HOST
-[ -z "$NEW_HOST" ] && NEW_HOST="kestrellinux"
-
-# --- STEP 3: Users & Passwords ---
-msg "[3/6] users & passwords"
-ROOT_PASS=""
-printf "set password for 'root'? [y/N]: "
-read -r SET_PASS
-if [ "$SET_PASS" = "y" ] || [ "$SET_PASS" = "Y" ]; then
+format_partition_tool() {
     while true; do
-        printf "  new password for root: "
-        read_secret P1
-        printf "  retype password for root: "
-        read_secret P2
-        if [ -n "$P1" ] && [ "$P1" = "$P2" ]; then
-            ROOT_PASS="$P1"
-            break
-        fi
-        err "passwords do not match or empty"
-    done
-fi
+        set --
+        for dev in /dev/sd*[0-9] /dev/nvme*p[0-9]* /dev/vd*[0-9]; do
+            [ -b "$dev" ] || continue
+            local SZ=$(lsblk -dn -o SIZE "$dev" 2>/dev/null | tr -d ' ')
+            local FS=$(blkid -s TYPE -o value "$dev" 2>/dev/null || echo "unformatted")
+            local LBL=$(blkid -s LABEL -o value "$dev" 2>/dev/null || echo "-")
+            set -- "$@" "$dev" "${SZ} | fs: ${FS} | label: ${LBL}"
+        done
 
-NEW_USER=""
-USER_PASS=""
-printf "create a regular user with 'sudo' privileges? [y/N]: "
-read -r CREATE_USER
-if [ "$CREATE_USER" = "y" ] || [ "$CREATE_USER" = "Y" ]; then
-    printf "  enter username (e.g. user): "
-    read -r NEW_USER
+        if [ $# -eq 0 ]; then
+            $UI --title "Partition Formatter" --msgbox "No partitions found on any disk.\nRun 'Edit Partitions (cfdisk)' first." 8 50
+            return 0
+        fi
+
+        local PART
+        PART=$($UI --clear --title "Format Partition Tool" \
+            --menu "Select a partition to format (or Cancel to go back):" 16 64 8 "$@" 3>&1 1>&2 2>&3) || return 0
+
+        local FSTYPE
+        FSTYPE=$($UI --clear --title "Format $PART" \
+            --menu "Choose target filesystem for $PART (ALL DATA WILL BE LOST):" 15 62 6 \
+            "ext4"  "Standard Linux journaling filesystem (recommended)" \
+            "xfs"   "High-performance 64-bit journaling filesystem" \
+            "btrfs" "Modern Copy-on-Write filesystem with compression" \
+            "vfat"  "FAT32 filesystem (for UEFI /boot/efi or USB)" \
+            "swap"  "Linux Swap partition" 3>&1 1>&2 2>&3) || continue
+
+        $UI --clear --title "Confirm Format" \
+            --yesno "WARNING: All data on $PART will be permanently erased!\n\nFormat $PART as $FSTYPE?" 9 58 || continue
+
+        $UI --title "Formatting" --infobox "Formatting $PART as $FSTYPE..." 5 46
+        umount "$PART" 2>/dev/null || true
+
+        case "$FSTYPE" in
+            ext4)
+                mkfs.ext4 -F -q -L KESTREL "$PART"
+                ;;
+            xfs)
+                command -v mkfs.xfs >/dev/null 2>&1 || kespkg install xfsprogs >/dev/null 2>&1
+                mkfs.xfs -f -q -L KESTREL "$PART"
+                ;;
+            btrfs)
+                command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install btrfs-progs >/dev/null 2>&1
+                mkfs.btrfs -f -q -L KESTREL "$PART"
+                ;;
+            vfat)
+                mkfs.vfat -F 32 -n EFI "$PART" >/dev/null
+                ;;
+            swap)
+                mkswap -L SWAP "$PART" >/dev/null
+                ;;
+        esac
+
+        $UI --title "Success" --msgbox "$PART formatted as $FSTYPE successfully!" 7 48
+    done
+}
+
+disk_setup_wizard() {
+    while true; do
+        set --
+        for blk in /sys/block/sd* /sys/block/nvme* /sys/block/vd*; do
+            [ -d "$blk" ] || continue
+            local DNAME="/dev/$(basename "$blk")"
+            local SECT=$(cat "$blk/size" 2>/dev/null || echo 0)
+            local GB=$((SECT * 512 / 1024 / 1024 / 1024))
+            local MOD=$(cat "$blk/device/model" 2>/dev/null | tr -s ' ' || echo "Disk")
+            set -- "$@" "$DNAME" "${GB} GB — ${MOD}"
+        done
+
+        if [ $# -eq 0 ]; then
+            $UI --title "Error" --msgbox "No block devices found!" 7 40
+            exit 1
+        fi
+
+        DISK=$($UI --clear --title "Step 1/6 — Target Disk ($BOOT_MODE Mode)" \
+            --menu "Select the target disk for KestrelLinux 2.8:" 15 62 6 "$@" 3>&1 1>&2 2>&3) || exit 0
+
+        PART_MODE=$($UI --clear --title "Disk Partitioning — $DISK" \
+            --menu "How would you like to prepare $DISK?" 15 66 5 \
+            "auto"   "Erase entire $DISK & auto-partition (Recommended)" \
+            "cfdisk" "Open interactive partition editor (cfdisk) on $DISK" \
+            "format" "Format existing partitions (ext4 / xfs / btrfs / vfat / swap)" \
+            "manual" "Use already prepared partitions on $DISK" 3>&1 1>&2 2>&3) || continue
+
+        case "$PART_MODE" in
+            cfdisk)
+                clear
+                cfdisk "$DISK"
+                blockdev --rereadpt "$DISK" 2>/dev/null || true
+                mdev -s
+                ;;
+            format)
+                format_partition_tool
+                ;;
+            auto)
+                ROOT_FS=$($UI --clear --title "Root Filesystem" \
+                    --menu "Choose filesystem for root (/) partition:" 13 60 3 \
+                    "ext4"  "EXT4 — fast, stable, rock-solid default" \
+                    "xfs"   "XFS — high throughput for large files" \
+                    "btrfs" "BTRFS — modern CoW with zstd support" 3>&1 1>&2 2>&3) || continue
+                break
+                ;;
+            manual)
+                set --
+                for p in "${DISK}"*[0-9]; do
+                    [ -b "$p" ] || continue
+                    local PSZ=$(lsblk -dn -o SIZE "$p" 2>/dev/null | tr -d ' ')
+                    local PFS=$(blkid -s TYPE -o value "$p" 2>/dev/null || echo "raw")
+                    set -- "$@" "$p" "${PSZ} (${PFS})"
+                done
+                [ $# -eq 0 ] && { $UI --msgbox "No partitions on $DISK! Create them first." 7 48; continue; }
+
+                ROOT_PART=$($UI --clear --title "Manual Setup — Root (/)" \
+                    --menu "Select the Root (/) partition:" 14 58 6 "$@" 3>&1 1>&2 2>&3) || continue
+                ROOT_FS=$(blkid -s TYPE -o value "$ROOT_PART" 2>/dev/null || echo "ext4")
+
+                if [ "$BOOT_MODE" = "UEFI" ]; then
+                    EFI_PART=$($UI --clear --title "Manual Setup — EFI (/boot/efi)" \
+                        --menu "Select the FAT32 EFI System Partition:" 14 58 6 "$@" 3>&1 1>&2 2>&3) || continue
+                fi
+                break
+                ;;
+        esac
+    done
+}
+configure_system_options() {
+    NEW_HOST=$($UI --clear --title "Step 2/6 — Hostname" \
+        --inputbox "Enter system hostname:" 9 48 "kestrellinux" 3>&1 1>&2 2>&3) || exit 0
+    [ -z "$NEW_HOST" ] && NEW_HOST="kestrellinux"
+
+    while true; do
+        ROOT_PASS=$($UI --clear --title "Step 3/6 — Root Password" \
+            --insecure --passwordbox "Enter password for 'root' (leave empty for passwordless):" 10 54 3>&1 1>&2 2>&3) || exit 0
+        [ -z "$ROOT_PASS" ] && break
+        ROOT_PASS2=$($UI --clear --title "Step 3/6 — Confirm Root Password" \
+            --insecure --passwordbox "Retype password for 'root':" 9 48 3>&1 1>&2 2>&3) || exit 0
+        [ "$ROOT_PASS" = "$ROOT_PASS2" ] && break
+        $UI --msgbox "Passwords do not match. Try again." 7 44
+    done
+
+    NEW_USER=$($UI --clear --title "Step 3/6 — Regular User (sudo)" \
+        --inputbox "Enter username for regular sudo user (leave empty to skip):" 10 56 "user" 3>&1 1>&2 2>&3) || exit 0
+
+    USER_PASS=""
     if [ -n "$NEW_USER" ]; then
         while true; do
-            printf "  new password for %s: " "$NEW_USER"
-            read_secret UP1
-            printf "  retype password for %s: " "$NEW_USER"
-            read_secret UP2
-            if [ -n "$UP1" ] && [ "$UP1" = "$UP2" ]; then
-                USER_PASS="$UP1"
+            USER_PASS=$($UI --clear --title "Password for $NEW_USER" \
+                --insecure --passwordbox "Enter password for '$NEW_USER':" 9 48 3>&1 1>&2 2>&3) || exit 0
+            USER_PASS2=$($UI --clear --title "Confirm Password" \
+                --insecure --passwordbox "Retype password for '$NEW_USER':" 9 48 3>&1 1>&2 2>&3) || exit 0
+            if [ -n "$USER_PASS" ] && [ "$USER_PASS" = "$USER_PASS2" ]; then
                 break
             fi
-            err "passwords do not match or empty"
+            $UI --msgbox "Passwords cannot be empty and must match." 7 48
         done
     fi
-fi
 
-printf "require login prompt on boot? [y/N]: "
-read -r REQ_LOGIN
-
-# --- STEP 4: Timezone ---
-msg "[4/6] timezone"
-step "loading world timezone database (tzdata)..."
-[ -d /usr/share/zoneinfo/Europe ] || kespkg install tzdata >/dev/null 2>&1
-
-TZ_NAME="UTC"
-while true; do
-    echo ""
-    echo "   1) Africa       5) Asia          9) Indian"
-    echo "   2) America      6) Atlantic     10) Pacific"
-    echo "   3) Antarctica   7) Australia    11) UTC"
-    echo "   4) Arctic       8) Europe"
-    echo ""
-    printf "enter region [1-11] or search city (e.g. Yakutsk): "
-    read -r REG_IN
-    [ -z "$REG_IN" ] && REG_IN="11"
-
-    REGION=""
-    case "$REG_IN" in
-        1) REGION="Africa" ;;
-        2) REGION="America" ;;
-        3) REGION="Antarctica" ;;
-        4) REGION="Arctic" ;;
-        5) REGION="Asia" ;;
-        6) REGION="Atlantic" ;;
-        7) REGION="Australia" ;;
-        8) REGION="Europe" ;;
-        9) REGION="Indian" ;;
-        10) REGION="Pacific" ;;
-        11|UTC|utc) TZ_NAME="UTC"; break ;;
-    esac
-
-    if [ -n "$REGION" ] && [ -d "/usr/share/zoneinfo/$REGION" ]; then
-        CITIES=$(cd "/usr/share/zoneinfo/$REGION" && find . -type f | sed 's|^\./||' | sort)
-        echo ""
-        echo "$CITIES" | awk '{printf "%3d) %-24s", NR, $0; if (NR % 3 == 0) print "" } END { if (NR % 3 != 0) print "" }' | more
-        echo ""
-        printf "enter city number or name from %s: " "$REGION"
-        read -r CITY_IN
-        if echo "$CITY_IN" | grep -qE '^[0-9]+$'; then
-            PICKED=$(echo "$CITIES" | sed -n "${CITY_IN}p")
-            if [ -n "$PICKED" ] && [ -f "/usr/share/zoneinfo/$REGION/$PICKED" ]; then
-                TZ_NAME="$REGION/$PICKED"
-                break
-            fi
-        elif [ -f "/usr/share/zoneinfo/$REGION/$CITY_IN" ]; then
-            TZ_NAME="$REGION/$CITY_IN"
+    [ -d /usr/share/zoneinfo/Europe ] || kespkg install tzdata >/dev/null 2>&1
+    TZ_NAME="UTC"
+    while true; do
+        TZ_QUERY=$($UI --clear --title "Step 4/6 — Timezone" \
+            --inputbox "Enter city or region name (e.g. Yakutsk, Moscow, Europe, UTC):" 10 58 "UTC" 3>&1 1>&2 2>&3) || exit 0
+        [ -z "$TZ_QUERY" ] && TZ_QUERY="UTC"
+        if [ "$TZ_QUERY" = "UTC" ] || [ "$TZ_QUERY" = "utc" ]; then
+            TZ_NAME="UTC"
             break
         fi
-        err "invalid selection"
-    else
-        MATCHES=$(cd /usr/share/zoneinfo && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$REG_IN" | sort || true)
+        MATCHES=$(cd /usr/share/zoneinfo && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$TZ_QUERY" | sort || true)
         if [ -n "$MATCHES" ]; then
-            COUNT=$(echo "$MATCHES" | wc -l)
-            if [ "$COUNT" -eq 1 ]; then
-                TZ_NAME="$MATCHES"
-                break
-            else
-                echo ""
-                echo "$MATCHES" | awk '{printf "%3d) %s\n", NR, $0}' | more
-                printf "enter number [1-%d]: " "$COUNT"
-                read -r M_NUM
-                PICKED=$(echo "$MATCHES" | sed -n "${M_NUM}p")
-                if [ -n "$PICKED" ] && [ -f "/usr/share/zoneinfo/$PICKED" ]; then
-                    TZ_NAME="$PICKED"
+            set --
+            local I=0
+            for m in $MATCHES; do
+                I=$((I + 1))
+                set -- "$@" "$m" "IANA Timezone"
+            done
+            TZ_NAME=$($UI --clear --title "Select Timezone" \
+                --menu "Matching timezones:" 16 58 8 "$@" 3>&1 1>&2 2>&3) && break
+        else
+            $UI --msgbox "No timezone matching '$TZ_QUERY' found." 7 48
+        fi
+    done
+
+    PROF_CHOICE=$($UI --clear --title "Step 5/6 — Software Profile" \
+        --menu "Choose package bundle to install:" 14 64 3 \
+        "standard"  "Standard CLI (fastfetch, curl, nano, htop, git)" \
+        "developer" "Developer (Standard + gcc, make, musl-dev, python3)" \
+        "minimal"   "Minimal (Base system + tzdata + sudo only)" 3>&1 1>&2 2>&3) || exit 0
+
+    SVC_CHOICES=$($UI --clear --title "Step 5/6 — Services at Boot" \
+        --checklist "Select background services to enable automatically:" 13 62 3 \
+        "kesweb" "Web Control Panel & File Manager (port 8080)" "OFF" \
+        "sshd"   "OpenSSH Remote Server (port 22)" "OFF" 3>&1 1>&2 2>&3) || exit 0
+
+    SWAP_SIZE=$($UI --clear --title "Step 5/6 — Swapfile" \
+        --inputbox "Enter /swapfile size (e.g. 2G, 4G, or 0 to disable):" 10 54 "2G" 3>&1 1>&2 2>&3) || exit 0
+}
+run_installation() {
+    $UI --clear --title "Step 6/6 — Ready to Install" \
+        --yesno "Installation Summary:\n\n  Target Disk : $DISK ($PART_MODE / $ROOT_FS)\n  Boot Mode   : $BOOT_MODE\n  Hostname    : $NEW_HOST\n  User        : ${NEW_USER:-root only}\n  Timezone    : $TZ_NAME\n  Profile     : $PROF_CHOICE\n  Services    : ${SVC_CHOICES:-none}\n  Swapfile    : ${SWAP_SIZE:-0}\n\nProceed with installation?" 18 60 || exit 0
+
+    clear
+    printf "\033[1;36m::\033[0m \033[1mInstalling KestrelLinux 2.8...\033[0m\n"
+
+    umount -R /mnt/target 2>/dev/null || true
+    PART_PREFIX="$DISK"
+    echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
+
+    if [ "$PART_MODE" = "auto" ]; then
+        printf "\033[1;36m..\033[0m partitioning %s (%s)...\n" "$DISK" "$BOOT_MODE"
+        sfdisk --delete "$DISK" >/dev/null 2>&1 || true
+        if [ "$BOOT_MODE" = "UEFI" ]; then
+            EFI_PART="${PART_PREFIX}1"
+            ROOT_PART="${PART_PREFIX}2"
+            printf 'label: gpt\nsize=256M, type=U\ntype=L\n' | sfdisk --force "$DISK" >/dev/null 2>&1
+            blockdev --rereadpt "$DISK" 2>/dev/null || true
+            mdev -s; sleep 1
+            mkfs.vfat -F 32 -n EFI "$EFI_PART" >/dev/null
+        else
+            ROOT_PART="${PART_PREFIX}1"
+            printf 'label: dos\ntype=83, bootable\n' | sfdisk --force "$DISK" >/dev/null 2>&1
+            blockdev --rereadpt "$DISK" 2>/dev/null || true
+            mdev -s; sleep 1
+        fi
+
+        case "$ROOT_FS" in
+            xfs)
+                command -v mkfs.xfs >/dev/null 2>&1 || kespkg install xfsprogs >/dev/null 2>&1
+                mkfs.xfs -f -q -L KESTREL_ROOT "$ROOT_PART"
+                ;;
+            btrfs)
+                command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install btrfs-progs >/dev/null 2>&1
+                mkfs.btrfs -f -q -L KESTREL_ROOT "$ROOT_PART"
+                ;;
+            *)
+                mkfs.ext4 -F -q -L KESTREL_ROOT "$ROOT_PART"
+                ;;
+        esac
+    fi
+
+    ROOT_UUID=$(blkid "$ROOT_PART" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
+    [ -z "$ROOT_UUID" ] && { printf "\033[1;31m!!\033[0m failed to read UUID of %s\n" "$ROOT_PART"; exit 1; }
+
+    mkdir -p /mnt/target
+    mount "$ROOT_PART" /mnt/target
+    if [ "$BOOT_MODE" = "UEFI" ] && [ -n "$EFI_PART" ]; then
+        mkdir -p /mnt/target/boot/efi
+        mount "$EFI_PART" /mnt/target/boot/efi
+    fi
+
+    printf "\033[1;36m..\033[0m copying KestrelLinux 2.8 base system...\n"
+    mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home
+    chmod 1777 /mnt/target/tmp
+
+    for dir in bin sbin etc lib root usr var; do
+        [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
+    done
+    rm -f /mnt/target/usr/bin/kesinst
+
+    mkdir -p /mnt/media
+    for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdb /dev/sdc; do
+        if [ -b "$dev" ] && [ "$dev" != "$DISK" ] && [ "$dev" != "$ROOT_PART" ]; then
+            if mount -o ro "$dev" /mnt/media 2>/dev/null; then
+                if [ -f /mnt/media/boot/vmlinuz ]; then
+                    cp /mnt/media/boot/vmlinuz /mnt/target/boot/vmlinuz-6.8
+                    cp /mnt/media/boot/initrd.img /mnt/target/boot/initramfs-6.8.img
+                    umount /mnt/media
                     break
                 fi
-            fi
-        else
-            err "no region or city found for '$REG_IN'"
-        fi
-    fi
-done
-ok "selected timezone: $TZ_NAME"
-# --- STEP 5: Software & Swap ---
-msg "[5/6] software & swap"
-echo "  1) standard (fastfetch, curl, nano, htop, git - default)"
-echo "  2) developer (standard + gcc, make, musl-dev, python3)"
-echo "  3) minimal (base system + tzdata only)"
-printf "choose profile [1-3, default: 1]: "
-read -r PROF_CHOICE
-printf "extra packages (space-separated, or enter to skip): "
-read -r EXTRA_PKGS
-printf "disk /swapfile size (e.g. 512M, 2G, 4G, or enter to skip): "
-read -r SWAP_SIZE
-
-# --- STEP 6: Summary ---
-msg "[6/6] summary"
-printf "  disk      : %s (all data will be erased)\n" "$DISK"
-printf "  hostname  : %s\n" "$NEW_HOST"
-printf "  root pass : %s\n" "$([ -n "$ROOT_PASS" ] && echo "configured" || echo "none")"
-printf "  user      : %s\n" "${NEW_USER:-none}"
-printf "  timezone  : %s\n" "$TZ_NAME"
-printf "  profile   : %s\n" "${PROF_CHOICE:-1}"
-printf "  swapfile  : %s\n" "${SWAP_SIZE:-none}"
-echo ""
-printf "start installation? [y/N]: "
-read -r CONFIRM
-[ "$CONFIRM" != "y" ] && [ "$CONFIRM" != "Y" ] && { ok "installation cancelled"; exit 0; }
-
-umount -R /mnt/target 2>/dev/null || true
-
-PART_PREFIX="$DISK"
-echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
-
-msg "[1/5] installing disk and bootloader tools"
-kespkg install e2fsprogs sfdisk grub
-
-if [ -d /sys/firmware/efi ]; then
-    BOOT_MODE="UEFI"
-    EFI_PART="${PART_PREFIX}1"
-    ROOT_PART="${PART_PREFIX}2"
-    kespkg install dosfstools grub-efi efibootmgr
-
-    msg "[2/5] partitioning $DISK (gpt / uefi)"
-    sfdisk --delete "$DISK" >/dev/null 2>&1 || true
-    printf 'label: gpt\nsize=256M, type=U\ntype=L\n' | sfdisk --force "$DISK" >/dev/null 2>&1
-    blockdev --rereadpt "$DISK" 2>/dev/null || true
-    mdev -s
-    sleep 1
-
-    mkfs.vfat -F 32 -n EFI "$EFI_PART" >/dev/null
-    mkfs.ext4 -F -q -L KESTREL_ROOT "$ROOT_PART"
-else
-    BOOT_MODE="BIOS"
-    ROOT_PART="${PART_PREFIX}1"
-    kespkg install grub-bios
-
-    msg "[2/5] partitioning $DISK (mbr / legacy bios)"
-    sfdisk --delete "$DISK" >/dev/null 2>&1 || true
-    printf 'label: dos\ntype=83, bootable\n' | sfdisk --force "$DISK" >/dev/null 2>&1
-    blockdev --rereadpt "$DISK" 2>/dev/null || true
-    mdev -s
-    sleep 1
-
-    mkfs.ext4 -F -q -L KESTREL_ROOT "$ROOT_PART"
-fi
-
-ROOT_UUID=$(blkid "$ROOT_PART" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
-[ -z "$ROOT_UUID" ] && { err "could not read uuid of $ROOT_PART"; exit 1; }
-
-mkdir -p /mnt/target
-mount "$ROOT_PART" /mnt/target
-if [ "$BOOT_MODE" = "UEFI" ]; then
-    mkdir -p /mnt/target/boot/efi
-    mount "$EFI_PART" /mnt/target/boot/efi
-fi
-
-msg "[3/5] copying KestrelLinux 2.6 base system"
-mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home
-chmod 1777 /mnt/target/tmp
-
-for dir in bin sbin etc lib root usr var; do
-    [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
-done
-rm -f /mnt/target/usr/bin/kesinstall
-
-mkdir -p /mnt/media
-for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdb /dev/sdc; do
-    if [ -b "$dev" ] && [ "$dev" != "$DISK" ] && [ "$dev" != "$ROOT_PART" ]; then
-        if mount -o ro "$dev" /mnt/media 2>/dev/null; then
-            if [ -f /mnt/media/boot/vmlinuz ]; then
-                cp /mnt/media/boot/vmlinuz /mnt/target/boot/vmlinuz-6.8
-                cp /mnt/media/boot/initrd.img /mnt/target/boot/initramfs-6.8.img
                 umount /mnt/media
-                break
             fi
-            umount /mnt/media
+        fi
+    done
+    rmdir /mnt/media 2>/dev/null || true
+
+    echo "$NEW_HOST" > /mnt/target/etc/hostname
+    echo "127.0.0.1 localhost $NEW_HOST" > /mnt/target/etc/hosts
+    echo "UUID=${ROOT_UUID} / ${ROOT_FS} rw,relatime 0 1" > /mnt/target/etc/fstab
+
+    if [ -n "$SWAP_SIZE" ] && [ "$SWAP_SIZE" != "0" ]; then
+        SWAP_MB=$(echo "$SWAP_SIZE" | awk '{
+            val = toupper($0);
+            if (val ~ /G(B)?$/) { sub(/G(B)?$/, "", val); print int(val * 1024); }
+            else { sub(/M(B)?$/, "", val); print int(val); }
+        }')
+        if [ "$SWAP_MB" -gt 0 ] 2>/dev/null; then
+            printf "\033[1;36m..\033[0m creating %sMB /swapfile...\n" "$SWAP_MB"
+            dd if=/dev/zero of=/mnt/target/swapfile bs=1M count="$SWAP_MB" status=none
+            chmod 600 /mnt/target/swapfile
+            mkswap /mnt/target/swapfile >/dev/null
+            echo "/swapfile none swap sw 0 0" >> /mnt/target/etc/fstab
         fi
     fi
-done
-rmdir /mnt/media 2>/dev/null || true
-[ ! -f /mnt/target/boot/vmlinuz-6.8 ] && { err "vmlinuz not found on boot media"; exit 1; }
-echo "$NEW_HOST" > /mnt/target/etc/hostname
-echo "127.0.0.1 localhost $NEW_HOST" > /mnt/target/etc/hosts
-echo "UUID=${ROOT_UUID} / ext4 rw,relatime 0 1" > /mnt/target/etc/fstab
 
-if [ -n "$SWAP_SIZE" ] && [ "$SWAP_SIZE" != "0" ] && [ "$SWAP_SIZE" != "n" ] && [ "$SWAP_SIZE" != "N" ]; then
-    SWAP_MB=$(echo "$SWAP_SIZE" | awk '{
-        val = toupper($0);
-        if (val ~ /G(B)?$/) { sub(/G(B)?$/, "", val); print int(val * 1024); }
-        else { sub(/M(B)?$/, "", val); print int(val); }
-    }')
-    if [ "$SWAP_MB" -gt 0 ] 2>/dev/null; then
-        step "creating ${SWAP_MB}MB /swapfile..."
-        dd if=/dev/zero of=/mnt/target/swapfile bs=1M count="$SWAP_MB" status=none
-        chmod 600 /mnt/target/swapfile
-        mkswap /mnt/target/swapfile >/dev/null
-        echo "/swapfile none swap sw 0 0" >> /mnt/target/etc/fstab
+    echo "$TZ_NAME" > /mnt/target/etc/timezone
+    [ -f "/usr/share/zoneinfo/$TZ_NAME" ] && cp -f "/usr/share/zoneinfo/$TZ_NAME" /mnt/target/etc/localtime
+    sed -i '/^export TZ=/d' /mnt/target/etc/profile 2>/dev/null || true
+    echo "export TZ=\"$TZ_NAME\"" >> /mnt/target/etc/profile
+
+    if [ -n "$NEW_USER" ] || [ -n "$ROOT_PASS" ]; then
+        sed -i 's|^tty1::respawn:-/bin/sh|tty1::respawn:/sbin/getty 38400 tty1|' /mnt/target/etc/inittab
     fi
-fi
 
-echo "$TZ_NAME" > /mnt/target/etc/timezone
-[ -f "/usr/share/zoneinfo/$TZ_NAME" ] && cp -f "/usr/share/zoneinfo/$TZ_NAME" /mnt/target/etc/localtime
-sed -i '/^export TZ=/d' /mnt/target/etc/profile 2>/dev/null || true
-echo "export TZ=\"$TZ_NAME\"" >> /mnt/target/etc/profile
+    mount --bind /dev /mnt/target/dev
+    mount --bind /proc /mnt/target/proc
+    mount --bind /sys /mnt/target/sys
+    cp /etc/resolv.conf /mnt/target/etc/resolv.conf
 
-if [ "$REQ_LOGIN" = "y" ] || [ "$REQ_LOGIN" = "Y" ] || [ -n "$NEW_USER" ]; then
-    sed -i 's|^tty1::respawn:-/bin/sh|tty1::respawn:/sbin/getty 38400 tty1|' /mnt/target/etc/inittab
-fi
+    [ ! -f /mnt/target/etc/shadow ] && echo "root::0:0:99999:7:::" > /mnt/target/etc/shadow && chmod 600 /mnt/target/etc/shadow
+    [ -n "$ROOT_PASS" ] && echo "root:${ROOT_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
 
-msg "[4/5] configuring accounts and packages"
-mount --bind /dev /mnt/target/dev
-mount --bind /proc /mnt/target/proc
-mount --bind /sys /mnt/target/sys
-cp /etc/resolv.conf /mnt/target/etc/resolv.conf
+    PKGS="tzdata"
+    [ -n "$NEW_USER" ] && PKGS="$PKGS sudo"
+    [ "$ROOT_FS" = "xfs" ] && PKGS="$PKGS xfsprogs"
+    [ "$ROOT_FS" = "btrfs" ] && PKGS="$PKGS btrfs-progs"
+    echo "$SVC_CHOICES" | grep -q "sshd" && PKGS="$PKGS openssh-server openssh-keygen"
 
-[ ! -f /mnt/target/etc/shadow ] && echo "root::0:0:99999:7:::" > /mnt/target/etc/shadow && chmod 600 /mnt/target/etc/shadow
+    case "$PROF_CHOICE" in
+        developer) PKGS="$PKGS fastfetch curl nano htop git gcc make musl-dev python3" ;;
+        minimal)   ;;
+        *)         PKGS="$PKGS fastfetch curl nano htop git" ;;
+    esac
 
-if [ -n "$ROOT_PASS" ]; then
-    echo "root:${ROOT_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
-fi
+    chroot /mnt/target /usr/bin/kespkg install $PKGS
 
-PKGS_TO_INSTALL="tzdata"
-[ -n "$NEW_USER" ] && PKGS_TO_INSTALL="$PKGS_TO_INSTALL sudo"
-case "$PROF_CHOICE" in
-    2) PKGS_TO_INSTALL="$PKGS_TO_INSTALL fastfetch curl nano htop git gcc make musl-dev python3" ;;
-    3) ;;
-    *) PKGS_TO_INSTALL="$PKGS_TO_INSTALL fastfetch curl nano htop git" ;;
-esac
-[ -n "$EXTRA_PKGS" ] && PKGS_TO_INSTALL="$PKGS_TO_INSTALL $EXTRA_PKGS"
+    if [ -n "$NEW_USER" ]; then
+        chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER"
+        echo "${NEW_USER}:${USER_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
+        for grp in wheel audio video input netdev; do
+            chroot /mnt/target /usr/sbin/addgroup "$NEW_USER" "$grp" 2>/dev/null || true
+        done
+        mkdir -p /mnt/target/etc/sudoers.d
+        echo "%wheel ALL=(ALL:ALL) ALL" > /mnt/target/etc/sudoers.d/wheel
+        chmod 0440 /mnt/target/etc/sudoers.d/wheel
+    fi
 
-chroot /mnt/target /usr/bin/kespkg install $PKGS_TO_INSTALL
+    if [ -n "$SVC_CHOICES" ]; then
+        for s in $SVC_CHOICES; do
+            s=$(echo "$s" | tr -d '"')
+            chroot /mnt/target /usr/bin/kessvc enable "$s" >/dev/null 2>&1 || true
+        done
+    fi
 
-if [ -n "$NEW_USER" ]; then
-    chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER"
-    [ -n "$USER_PASS" ] && echo "${NEW_USER}:${USER_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
-    for grp in wheel audio video input netdev; do
-        chroot /mnt/target /usr/sbin/addgroup "$NEW_USER" "$grp" 2>/dev/null || true
-    done
-    mkdir -p /mnt/target/etc/sudoers.d
-    echo "%wheel ALL=(ALL:ALL) ALL" > /mnt/target/etc/sudoers.d/wheel
-    chmod 0440 /mnt/target/etc/sudoers.d/wheel
-fi
-
-msg "[5/5] installing grub2 bootloader ($BOOT_MODE)"
-mkdir -p /mnt/target/etc/default
-cat << EOF > /mnt/target/etc/default/grub
+    printf "\033[1;36m..\033[0m installing GRUB2 bootloader (%s)...\n" "$BOOT_MODE"
+    mkdir -p /mnt/target/etc/default
+    cat << EOF > /mnt/target/etc/default/grub
 GRUB_TIMEOUT=3
 GRUB_DISTRIBUTOR="KestrelLinux"
 GRUB_DEFAULT=0
@@ -324,17 +388,24 @@ GRUB_CMDLINE_LINUX_DEFAULT="rootwait loglevel=3 console=tty1"
 GRUB_DISABLE_OS_PROBER=true
 EOF
 
-if [ "$BOOT_MODE" = "UEFI" ]; then
-    chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram
-else
-    chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot "$DISK"
-fi
-chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg
+    if [ "$BOOT_MODE" = "UEFI" ]; then
+        chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram
+    else
+        chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot "$DISK"
+    fi
+    chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg
 
-[ "$BOOT_MODE" = "UEFI" ] && umount /mnt/target/boot/efi
-umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target
-rmdir /mnt/target 2>/dev/null || true
-sync
+    [ "$BOOT_MODE" = "UEFI" ] && [ -n "$EFI_PART" ] && umount /mnt/target/boot/efi
+    umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target
+    rmdir /mnt/target 2>/dev/null || true
+    sync
 
-echo ""
-ok "KestrelLinux 2.7 installed successfully — remove Live CD and run 'reboot -f'"
+    $UI --clear --title "Installation Complete!" \
+        --msgbox "KestrelLinux 2.8 has been installed successfully!\n\nPlease disconnect the Live CD / USB drive and press OK to reboot." 9 58
+    reboot -f
+}
+
+ensure_installer_deps
+disk_setup_wizard
+configure_system_options
+run_installation

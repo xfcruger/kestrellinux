@@ -3,9 +3,8 @@ set -e
 
 DISTRO_NAME="kestrellinux"
 VERSION="2.7"
-CODENAME="marlin"
 ARCH="x86_64"
-ISO_NAME="${DISTRO_NAME}-${VERSION}-${CODENAME}-${ARCH}.iso"
+ISO_NAME="${DISTRO_NAME}-${VERSION}-${ARCH}.iso"
 
 KERNEL_VER="6.8"
 BUSYBOX_VER="1.36.1"

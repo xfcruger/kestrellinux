@@ -42,6 +42,11 @@ ntpd -q -p pool.ntp.org >/dev/null 2>&1 &
 # Start enabled background services
 [ -x /usr/bin/kessvc ] && /usr/bin/kessvc boot &
 
+export TERMINFO=/etc/terminfo
+[ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
+export NCURSES_NO_UTF8_ACS=1
+printf "\033%%G" 2>/dev/null || true
+
 clear
 if ! grep -q "root=" /proc/cmdline; then
 cat << 'EOF'
@@ -52,7 +57,7 @@ cat << 'EOF'
  |_|\_\___||___/\__|_|  \___|_|_____|_|_| |_|\__,_/_/\_\
                                                         
     Welcome to KestrelLinux 2.8! (Minimal x86_64)
-    Commands: kespkg (pkg), kesinst, kessvc, kesweb, keshw
+    Commands: kespkg (pkg), kesinst (setup), kesnet (net), kessvc, kesweb, keshw
 
 EOF
 fi

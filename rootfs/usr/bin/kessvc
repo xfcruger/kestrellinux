@@ -42,6 +42,7 @@ get_svc_cmd() {
         tor)            echo "/usr/bin/tor" ;;
         crond)          echo "/usr/sbin/crond -f" ;;
         ntpd)           echo "/usr/sbin/ntpd -n -p pool.ntp.org" ;;
+        kesweb)         echo "/usr/bin/kesweb daemon" ;;
         *)              BIN=$(command -v "$1" 2>/dev/null || true); [ -n "$BIN" ] && echo "$BIN" || return 1 ;;
     esac
 }

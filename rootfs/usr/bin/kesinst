@@ -111,7 +111,7 @@ disk_setup_wizard() {
         fi
 
         DISK=$($UI --clear --title "Step 1/6 — Target Disk ($BOOT_MODE Mode)" \
-            --menu "Select the target disk for KestrelLinux 2.7:" 15 62 6 "$@" 3>&1 1>&2 2>&3) || exit 0
+            --menu "Select the target disk for KestrelLinux 2.8:" 15 62 6 "$@" 3>&1 1>&2 2>&3) || exit 0
 
         PART_MODE=$($UI --clear --title "Disk Partitioning — $DISK" \
             --menu "How would you like to prepare $DISK?" 15 66 5 \

@@ -36,6 +36,7 @@ RAW_PKG=$(echo "$QUERY_STRING" | sed -n 's/.*pkg=\([^&]*\).*/\1/p')
 RAW_CMD=$(echo "$QUERY_STRING" | sed -n 's/.*cmd=\([^&]*\).*/\1/p')
 RAW_DIR=$(echo "$QUERY_STRING" | sed -n 's/.*dir=\([^&]*\).*/\1/p')
 RAW_FILE=$(echo "$QUERY_STRING" | sed -n 's/.*file=\([^&]*\).*/\1/p')
+RAW_NAME=$(echo "$QUERY_STRING" | sed -n 's/.*name=\([^&]*\).*/\1/p')
 
 TAB=$(urldecode "$RAW_TAB")
 [ -z "$TAB" ] && TAB="dash"
@@ -46,11 +47,12 @@ CMD=$(urldecode "$RAW_CMD")
 CUR_DIR=$(urldecode "$RAW_DIR")
 [ -z "$CUR_DIR" ] && CUR_DIR="/"
 TARGET_FILE=$(urldecode "$RAW_FILE")
+NEW_NAME=$(urldecode "$RAW_NAME")
 
-# --- Direct File Download Handler ---
+# --- Direct File Download ---
 if [ "$ACTION" = "download" ] && [ -f "$TARGET_FILE" ]; then
     FNAME=$(basename "$TARGET_FILE")
-    FSIZE=$(wc -c < "$TARGET_FILE")
+    FSIZE=$(wc -c < "$TARGET_FILE" | tr -d ' ')
     printf "Content-Type: application/octet-stream\r\n"
     printf "Content-Disposition: attachment; filename=\"%s\"\r\n" "$FNAME"
     printf "Content-Length: %s\r\n\r\n" "$FSIZE"
@@ -63,43 +65,67 @@ printf "Content-Type: text/html; charset=utf-8\r\n\r\n"
 MSG=""
 CMD_OUT=""
 
-# --- Multipart File Upload Handler (POST) ---
-if [ "$REQUEST_METHOD" = "POST" ] && [ "$ACTION" = "upload" ]; then
-    TMP_UP=$(mktemp /tmp/kesweb_up.XXXXXX)
-    dd bs=1 count="${CONTENT_LENGTH:-0}" of="$TMP_UP" 2>/dev/null || true
-    UP_NAME=$(awk 'NR==2 { match($0, /filename="[^"]*"/); if (RSTART) { s=substr($0, RSTART+10, RLENGTH-11); print s; } exit }' "$TMP_UP")
-    if [ -n "$UP_NAME" ]; then
-        CLEAN_NAME=$(basename "$UP_NAME")
-        DEST_PATH="${CUR_DIR%/}/${CLEAN_NAME}"
-        awk '
-            NR == 1 { bound = $0; sub(/\r$/, "", bound); next }
-            !in_body && /^\r?$/ { in_body = 1; next }
-            in_body {
-                if (index($0, bound) == 1) exit
-                if (prev != "") print prev
-                prev = $0
-            }
-            END {
-                if (prev != "") {
-                    sub(/\r$/, "", prev)
-                    printf "%s", prev
-                }
-            }
-        ' "$TMP_UP" > "$DEST_PATH"
-        MSG="Uploaded: $DEST_PATH"
-    else
-        MSG="Upload failed: no file selected"
+# --- Handle POST Requests (Save Edited File / Upload File) ---
+if [ "$REQUEST_METHOD" = "POST" ]; then
+    POST_DATA=$(dd bs=1 count="${CONTENT_LENGTH:-0}" 2>/dev/null)
+    if [ "$ACTION" = "save" ] && [ -n "$TARGET_FILE" ]; then
+        B64_CONTENT=$(urldecode "$(echo "$POST_DATA" | sed -n 's/.*b64=\([^&]*\).*/\1/p')")
+        if echo "$B64_CONTENT" | base64 -d > "$TARGET_FILE" 2>/dev/null; then
+            MSG="Saved: $TARGET_FILE"
+        else
+            MSG="Error saving: $TARGET_FILE"
+        fi
+        TAB="files"
+    elif [ "$ACTION" = "upload" ]; then
+        UP_NAME=$(urldecode "$(echo "$POST_DATA" | sed -n 's/.*fname=\([^&]*\).*/\1/p')")
+        UP_B64=$(urldecode "$(echo "$POST_DATA" | sed -n 's/.*fdata=\([^&]*\).*/\1/p')")
+        if [ -n "$UP_NAME" ] && [ -n "$UP_B64" ]; then
+            SAFE_NAME=$(basename "$UP_NAME")
+            echo "$UP_B64" | base64 -d > "${CUR_DIR%/}/${SAFE_NAME}" 2>/dev/null && \
+                MSG="Uploaded: ${CUR_DIR%/}/${SAFE_NAME}" || \
+                MSG="Upload failed: ${SAFE_NAME}"
+        fi
+        TAB="files"
     fi
-    rm -f "$TMP_UP"
-    TAB="files"
 fi
+
 case "$ACTION" in
     start)   MSG=$(kessvc start "$SVC" 2>&1 | strip_ansi) ;;
     stop)    MSG=$(kessvc stop "$SVC" 2>&1 | strip_ansi) ;;
     restart) MSG=$(kessvc restart "$SVC" 2>&1 | strip_ansi) ;;
+    log)
+        if [ -f "/var/log/${SVC}.log" ]; then
+            CMD_OUT=$(tail -n 60 "/var/log/${SVC}.log" | strip_ansi)
+            MSG="Log: /var/log/${SVC}.log"
+        else
+            MSG="No log file found for $SVC"
+        fi
+        ;;
+    drop_cache)
+        sync
+        echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+        kespkg clean >/dev/null 2>&1 || true
+        MSG="System page cache & package cache cleared"
+        ;;
+    mkdir)
+        if [ -n "$NEW_NAME" ]; then
+            mkdir -p "${CUR_DIR%/}/$(basename "$NEW_NAME")" && MSG="Created folder: $NEW_NAME"
+        fi
+        TAB="files"
+        ;;
+    mkfile)
+        if [ -n "$NEW_NAME" ]; then
+            TARGET_FILE="${CUR_DIR%/}/$(basename "$NEW_NAME")"
+            touch "$TARGET_FILE"
+            ACTION="edit"
+            TAB="files"
+        fi
+        ;;
     del_file)
         if [ -f "$TARGET_FILE" ]; then
             rm -f "$TARGET_FILE" && MSG="Deleted: $TARGET_FILE"
+        elif [ -d "$TARGET_FILE" ]; then
+            rmdir "$TARGET_FILE" 2>/dev/null && MSG="Deleted folder: $TARGET_FILE" || MSG="Folder is not empty"
         fi
         TAB="files"
         ;;
@@ -121,7 +147,6 @@ case "$ACTION" in
         exit 0
         ;;
 esac
-
 HOST=$(hostname)
 KERNEL=$(uname -r)
 UPTIME=$(uptime | sed 's/^ *//')
@@ -142,7 +167,7 @@ cat << HTML_EOF
 <title>$HOST — KestrelLinux 2.4</title>
 <style>
   body { background: #0d1117; color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0; padding: 20px; }
-  .wrap { max-width: 880px; margin: 0 auto; }
+  .wrap { max-width: 900px; margin: 0 auto; }
   .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #30363d; padding-bottom: 12px; margin-bottom: 16px; flex-wrap: wrap; gap: 8px; }
   h1 { font-size: 18px; margin: 0; color: #58a6ff; }
   .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
@@ -160,8 +185,9 @@ cat << HTML_EOF
   .btn-red { border-color: #f85149; color: #f85149; }
   .link { color: #58a6ff; text-decoration: none; font-weight: bold; }
   .link:hover { text-decoration: underline; }
-  input[type=text] { background: #0d1117; border: 1px solid #30363d; color: #c9d1d9; padding: 6px 10px; border-radius: 4px; font-family: inherit; font-size: 13px; width: 65%; }
-  input[type=text]:focus { outline: none; border-color: #58a6ff; }
+  input[type=text] { background: #0d1117; border: 1px solid #30363d; color: #c9d1d9; padding: 6px 10px; border-radius: 4px; font-family: inherit; font-size: 13px; }
+  input[type=text]:focus, textarea:focus { outline: none; border-color: #58a6ff; }
+  textarea { width: 100%; height: 420px; background: #0d1117; color: #c9d1d9; border: 1px solid #30363d; border-radius: 4px; padding: 12px; font-family: inherit; font-size: 13px; line-height: 1.5; box-sizing: border-box; resize: vertical; }
   pre { background: #0d1117; border: 1px solid #30363d; padding: 12px; border-radius: 4px; overflow-x: auto; font-size: 12px; color: #8b949e; margin-top: 10px; white-space: pre-wrap; }
   .ok { color: #3fb950; font-weight: bold; }
   .stop { color: #f85149; font-weight: bold; }
@@ -175,6 +201,7 @@ cat << HTML_EOF
     <div>
       <a class="btn" href="/cgi-bin/index.cgi?tab=$TAB&dir=$CUR_DIR">Refresh</a>
       <a class="btn" href="/cgi-bin/index.cgi?tab=dash&action=run&cmd=keshw">Hardware</a>
+      <a class="btn" href="/cgi-bin/index.cgi?tab=dash&action=drop_cache">Drop Cache</a>
       <a class="btn btn-red" href="/cgi-bin/index.cgi?action=reboot" onclick="return confirm('Reboot system now?')">Reboot</a>
     </div>
   </div>
@@ -186,6 +213,37 @@ cat << HTML_EOF
 HTML_EOF
 
 [ -n "$MSG" ] && echo "<div class='notice'>$MSG</div>"
+
+if [ "$ACTION" = "edit" ] && [ -f "$TARGET_FILE" ]; then
+    PARENT_OF_FILE=$(dirname "$TARGET_FILE")
+    SAFE_TEXT=$(sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' "$TARGET_FILE")
+    cat << HTML_EOF
+  <div class="card">
+    <div class="title">Editing — $TARGET_FILE</div>
+    <form id="editForm" method="post" action="/cgi-bin/index.cgi?tab=files&action=save&dir=$PARENT_OF_FILE&file=$TARGET_FILE">
+      <textarea id="edBox">$SAFE_TEXT</textarea>
+      <input type="hidden" name="b64" id="edB64">
+      <div style="margin-top:12px;display:flex;gap:8px;">
+        <button class="btn btn-green" type="button" onclick="saveText()">Save File</button>
+        <a class="btn" href="/cgi-bin/index.cgi?tab=files&dir=$PARENT_OF_FILE">Cancel</a>
+      </div>
+    </form>
+    <script>
+    function saveText() {
+      var txt = document.getElementById('edBox').value;
+      var bytes = new TextEncoder().encode(txt);
+      var bin = '';
+      for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      document.getElementById('edB64').value = btoa(bin);
+      document.getElementById('editForm').submit();
+    }
+    </script>
+  </div>
+</div></body></html>
+HTML_EOF
+    exit 0
+fi
+
 if [ "$TAB" = "files" ]; then
     [ ! -d "$CUR_DIR" ] && CUR_DIR="/"
     PARENT_DIR=$(dirname "$CUR_DIR")
@@ -199,11 +257,39 @@ if [ "$TAB" = "files" ]; then
       <a class="btn" href="/cgi-bin/index.cgi?tab=files&dir=/var/log">/var/log</a>
       <a class="btn" href="/cgi-bin/index.cgi?tab=files&dir=/tmp">/tmp</a>
     </div>
-    <form method="post" enctype="multipart/form-data" action="/cgi-bin/index.cgi?tab=files&action=upload&dir=$CUR_DIR" style="margin-bottom:14px;padding:10px;background:#0d1117;border:1px solid #30363d;border-radius:4px;">
-      <span style="font-size:12px;color:#8b949e;">Upload to <b>$CUR_DIR</b>: </span>
-      <input type="file" name="file" style="color:#c9d1d9;font-size:12px;">
-      <button class="btn btn-green" type="submit">Upload</button>
-    </form>
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+      <form method="get" action="/cgi-bin/index.cgi" style="display:flex;gap:4px;">
+        <input type="hidden" name="tab" value="files">
+        <input type="hidden" name="dir" value="$CUR_DIR">
+        <input type="text" name="name" placeholder="New filename..." style="width:150px;">
+        <button class="btn btn-green" type="submit" name="action" value="mkfile">+ File</button>
+        <button class="btn" type="submit" name="action" value="mkdir">+ Folder</button>
+      </form>
+
+      <form id="upForm" method="post" action="/cgi-bin/index.cgi?tab=files&action=upload&dir=$CUR_DIR" style="display:flex;gap:6px;align-items:center;padding:4px 10px;background:#0d1117;border:1px solid #30363d;border-radius:4px;">
+        <input type="file" id="fPick" style="color:#c9d1d9;font-size:12px;">
+        <input type="hidden" name="fname" id="fName">
+        <input type="hidden" name="fdata" id="fData">
+        <button class="btn btn-green" type="button" onclick="sendFile()">Upload</button>
+      </form>
+    </div>
+
+    <script>
+    function sendFile() {
+      var inp = document.getElementById('fPick');
+      if (!inp.files.length) return;
+      var file = inp.files[0];
+      var reader = new FileReader();
+      reader.onload = function(e) {
+        document.getElementById('fName').value = file.name;
+        document.getElementById('fData').value = e.target.result.split(',')[1];
+        document.getElementById('upForm').submit();
+      };
+      reader.readAsDataURL(file);
+    }
+    </script>
+
     <table>
       <tr><th>Name</th><th>Size</th><th>Actions</th></tr>
 HTML_EOF
@@ -216,10 +302,14 @@ HTML_EOF
         [ -e "$item" ] || continue
         BNAME=$(basename "$item")
         if [ -d "$item" ]; then
-            echo "<tr><td><a class='link' href='/cgi-bin/index.cgi?tab=files&dir=$item'>[DIR] $BNAME/</a></td><td>-</td><td><a class='btn' href='/cgi-bin/index.cgi?tab=files&dir=$item'>Open</a></td></tr>"
+            echo "<tr><td><a class='link' href='/cgi-bin/index.cgi?tab=files&dir=$item'>[DIR] $BNAME/</a></td><td>-</td><td>"
+            echo "<a class='btn' href='/cgi-bin/index.cgi?tab=files&dir=$item'>Open</a> "
+            echo "<a class='btn btn-red' href='/cgi-bin/index.cgi?tab=files&action=del_file&dir=$CUR_DIR&file=$item' onclick=\"return confirm('Remove empty folder $BNAME?')\">Delete</a>"
+            echo "</td></tr>"
         else
             SZ=$(ls -lh "$item" 2>/dev/null | awk '{print $5}')
             echo "<tr><td>$BNAME</td><td>${SZ:-0}</td><td>"
+            echo "<a class='btn' href='/cgi-bin/index.cgi?tab=files&action=edit&dir=$CUR_DIR&file=$item'>Edit</a> "
             echo "<a class='btn btn-green' href='/cgi-bin/index.cgi?action=download&file=$item'>Download</a> "
             echo "<a class='btn btn-red' href='/cgi-bin/index.cgi?tab=files&action=del_file&dir=$CUR_DIR&file=$item' onclick=\"return confirm('Delete $BNAME?')\">Delete</a>"
             echo "</td></tr>"
@@ -239,16 +329,16 @@ else
 
   <div class="card">
     <div class="title">Quick Terminal & Package Installer</div>
-    <form method="get" action="/cgi-bin/index.cgi" style="margin-bottom:10px;">
+    <form method="get" action="/cgi-bin/index.cgi" style="margin-bottom:10px;display:flex;gap:6px;">
       <input type="hidden" name="tab" value="dash">
       <input type="hidden" name="action" value="run">
-      <input type="text" name="cmd" placeholder="Run shell command (e.g. keshw, free -h, kespkg list)...">
+      <input type="text" name="cmd" placeholder="Run shell command (e.g. keshw, free -h, kespkg list)..." style="flex:1;">
       <button class="btn btn-green" type="submit">Run</button>
     </form>
-    <form method="get" action="/cgi-bin/index.cgi">
+    <form method="get" action="/cgi-bin/index.cgi" style="display:flex;gap:6px;">
       <input type="hidden" name="tab" value="dash">
       <input type="hidden" name="action" value="install">
-      <input type="text" name="pkg" placeholder="Install package via kespkg (e.g. openssh-server, htop)...">
+      <input type="text" name="pkg" placeholder="Install package via kespkg (e.g. openssh-server, htop)..." style="flex:1;">
       <button class="btn" type="submit">Install</button>
     </form>
 HTML_EOF
@@ -276,9 +366,10 @@ HTML_EOF
             ST="<span class='stop'>stopped</span>"
         fi
         echo "<tr><td><b>$s</b></td><td>$ST</td><td>"
-        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=start&svc=$s'>Start</a>"
-        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=stop&svc=$s'>Stop</a>"
-        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=restart&svc=$s'>Restart</a>"
+        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=start&svc=$s'>Start</a> "
+        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=stop&svc=$s'>Stop</a> "
+        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=restart&svc=$s'>Restart</a> "
+        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=log&svc=$s'>Log</a>"
         echo "</td></tr>"
     done
     echo "</table></div>"

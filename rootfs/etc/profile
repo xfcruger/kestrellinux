@@ -2,45 +2,30 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export TERM=xterm-256color
 export TERMINFO=/etc/terminfo
 [ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
+export NCURSES_NO_UTF8_ACS=1
+export EDITOR=nano
+export PAGER=less
 
-if [ "$(id -u)" -eq 0 ]; then
-    export PS1='\[\033[1;31m\]\u\[\033[0m\]@\[\033[1m\]\h\[\033[0m\]:\[\033[1;36m\]\w\[\033[0m\]# '
-else
-    export PS1='\[\033[1;31m\]\u\[\033[0m\]@\[\033[1m\]\h\[\033[0m\]:\[\033[1;36m\]\w\[\033[0m\]\$ '
-fi
-
+# System utilities shortcuts
 alias pkg='kespkg'
-alias install='kespkg install'
-alias remove='kespkg remove'
-alias update='kespkg update'
-alias upgrade='kespkg upgrade'
-alias search='kespkg search'
-
+alias setup='kesinst'
 alias net='kesnet'
 alias svc='kessvc'
-alias web='kesweb'
 alias hw='keshw'
+alias web='kesweb'
 
-# Navigation & system shortcuts
-alias ll='ls -lah --color=auto'
+# Handy shell aliases
+alias ll='ls -la --color=auto'
+alias la='ls -A --color=auto'
+alias l='ls -CF --color=auto'
 alias ls='ls --color=auto'
-alias cls='clear'
+alias grep='grep --color=auto'
 alias ..='cd ..'
 alias ...='cd ../..'
-alias mem='free -h'
-alias ports='netstat -tulnp'
-alias myip="ip -4 addr show | awk '/inet / && !/127.0.0.1/ {sub(/\/.*/, \"\", \$2); print \$2}'"
-alias reboot='reboot -f'
-alias poweroff='poweroff -f'
+alias cls='clear'
 
-# Compact system status line on interactive login
-if [ -n "$PS1" ] && grep -q "root=" /proc/cmdline 2>/dev/null; then
-    _IP=$(ip -4 addr show 2>/dev/null | awk '/inet / && !/127.0.0.1/ {sub(/\/.*/, "", $2); print $2; exit}')
-    _MEM=$(awk '/MemTotal:/ {t=$2} /MemAvailable:/ {a=$2} END {printf "%.0f/%.0fMB", (t-a)/1024, t/1024}' /proc/meminfo 2>/dev/null)
-    _WEB=""
-    if netstat -tln 2>/dev/null | grep -q ":8080 "; then
-        _WEB="  web: \033[1;36mhttp://${_IP:-127.0.0.1}:8080\033[0m"
-    fi
-    printf "\033[1;36m::\033[0m \033[1mKestrelLinux 2.6\033[0m  ip: \033[1;32m%s\033[0m  ram: \033[1m%s\033[0m%b\n" "${_IP:-offline}" "${_MEM:-?}" "$_WEB"
-    unset _IP _MEM _WEB
+if [ "$(id -u)" -eq 0 ]; then
+    export PS1='\033[1;31m\u\033[0m@\033[1;36m\h\033[0m:\033[1;34m\w\033[0m# '
+else
+    export PS1='\033[1;32m\u\033[0m@\033[1;36m\h\033[0m:\033[1;34m\w\033[0m$ '
 fi

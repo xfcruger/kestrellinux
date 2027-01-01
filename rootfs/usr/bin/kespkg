@@ -667,7 +667,7 @@ stats_pkgs() {
             DEP_CNT=$((DEP_CNT + 1))
         fi
     done
-    local HELD_CNT=$(grep -cve '^\s*$' "$HOLD_FILE" 2>/dev/null || echo 0)
+    local HELD_CNT=$(awk 'NF {c++} END {print c+0}' "$HOLD_FILE" 2>/dev/null)
     local CACHE_SZ=$(du -sh "$CACHE_DIR" 2>/dev/null | awk '{print $1}')
     local REPO_CNT=0
     [ -f "${INDEX_DIR}/ALL.list" ] && REPO_CNT=$(wc -l < "${INDEX_DIR}/ALL.list" | tr -d ' ')

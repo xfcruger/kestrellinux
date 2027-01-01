@@ -7,7 +7,9 @@ fi
 
 set -e
 
-UI="dialog"
+export TERMINFO=/etc/terminfo
+[ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
+UI="dialog --ascii-lines"
 
 ensure_installer_deps() {
     local NEED=""
@@ -102,7 +104,7 @@ disk_setup_wizard() {
             local SECT=$(cat "$blk/size" 2>/dev/null || echo 0)
             local GB=$((SECT * 512 / 1024 / 1024 / 1024))
             local MOD=$(cat "$blk/device/model" 2>/dev/null | tr -s ' ' || echo "Disk")
-            set -- "$@" "$DNAME" "${GB} GB — ${MOD}"
+            set -- "$@" "$DNAME" "${GB} GB - ${MOD}"
         done
 
         if [ $# -eq 0 ]; then
@@ -110,10 +112,10 @@ disk_setup_wizard() {
             exit 1
         fi
 
-        DISK=$($UI --clear --title "Step 1/6 — Target Disk ($BOOT_MODE Mode)" \
+        DISK=$($UI --clear --title "Step 1/6 - Target Disk ($BOOT_MODE Mode)" \
             --menu "Select the target disk for KestrelLinux 2.8:" 15 62 6 "$@" 3>&1 1>&2 2>&3) || exit 0
 
-        PART_MODE=$($UI --clear --title "Disk Partitioning — $DISK" \
+        PART_MODE=$($UI --clear --title "Disk Partitioning - $DISK" \
             --menu "How would you like to prepare $DISK?" 15 66 5 \
             "auto"   "Erase entire $DISK & auto-partition (Recommended)" \
             "cfdisk" "Open interactive partition editor (cfdisk) on $DISK" \
@@ -133,9 +135,9 @@ disk_setup_wizard() {
             auto)
                 ROOT_FS=$($UI --clear --title "Root Filesystem" \
                     --menu "Choose filesystem for root (/) partition:" 13 60 3 \
-                    "ext4"  "EXT4 — fast, stable, rock-solid default" \
-                    "xfs"   "XFS — high throughput for large files" \
-                    "btrfs" "BTRFS — modern CoW with zstd support" 3>&1 1>&2 2>&3) || continue
+                    "ext4"  "EXT4 - fast, stable, rock-solid default" \
+                    "xfs"   "XFS - high throughput for large files" \
+                    "btrfs" "BTRFS - modern CoW with zstd support" 3>&1 1>&2 2>&3) || continue
                 break
                 ;;
             manual)
@@ -148,12 +150,12 @@ disk_setup_wizard() {
                 done
                 [ $# -eq 0 ] && { $UI --msgbox "No partitions on $DISK! Create them first." 7 48; continue; }
 
-                ROOT_PART=$($UI --clear --title "Manual Setup — Root (/)" \
+                ROOT_PART=$($UI --clear --title "Manual Setup - Root (/)" \
                     --menu "Select the Root (/) partition:" 14 58 6 "$@" 3>&1 1>&2 2>&3) || continue
                 ROOT_FS=$(blkid -s TYPE -o value "$ROOT_PART" 2>/dev/null || echo "ext4")
 
                 if [ "$BOOT_MODE" = "UEFI" ]; then
-                    EFI_PART=$($UI --clear --title "Manual Setup — EFI (/boot/efi)" \
+                    EFI_PART=$($UI --clear --title "Manual Setup - EFI (/boot/efi)" \
                         --menu "Select the FAT32 EFI System Partition:" 14 58 6 "$@" 3>&1 1>&2 2>&3) || continue
                 fi
                 break
@@ -162,21 +164,21 @@ disk_setup_wizard() {
     done
 }
 configure_system_options() {
-    NEW_HOST=$($UI --clear --title "Step 2/6 — Hostname" \
+    NEW_HOST=$($UI --clear --title "Step 2/6 - Hostname" \
         --inputbox "Enter system hostname:" 9 48 "kestrellinux" 3>&1 1>&2 2>&3) || exit 0
     [ -z "$NEW_HOST" ] && NEW_HOST="kestrellinux"
 
     while true; do
-        ROOT_PASS=$($UI --clear --title "Step 3/6 — Root Password" \
+        ROOT_PASS=$($UI --clear --title "Step 3/6 - Root Password" \
             --insecure --passwordbox "Enter password for 'root' (leave empty for passwordless):" 10 54 3>&1 1>&2 2>&3) || exit 0
         [ -z "$ROOT_PASS" ] && break
-        ROOT_PASS2=$($UI --clear --title "Step 3/6 — Confirm Root Password" \
+        ROOT_PASS2=$($UI --clear --title "Step 3/6 - Confirm Root Password" \
             --insecure --passwordbox "Retype password for 'root':" 9 48 3>&1 1>&2 2>&3) || exit 0
         [ "$ROOT_PASS" = "$ROOT_PASS2" ] && break
         $UI --msgbox "Passwords do not match. Try again." 7 44
     done
 
-    NEW_USER=$($UI --clear --title "Step 3/6 — Regular User (sudo)" \
+    NEW_USER=$($UI --clear --title "Step 3/6 - Regular User (sudo)" \
         --inputbox "Enter username for regular sudo user (leave empty to skip):" 10 56 "user" 3>&1 1>&2 2>&3) || exit 0
 
     USER_PASS=""
@@ -196,7 +198,7 @@ configure_system_options() {
     [ -d /usr/share/zoneinfo/Europe ] || kespkg install tzdata >/dev/null 2>&1
     TZ_NAME="UTC"
     while true; do
-        TZ_QUERY=$($UI --clear --title "Step 4/6 — Timezone" \
+        TZ_QUERY=$($UI --clear --title "Step 4/6 - Timezone" \
             --inputbox "Enter city or region name (e.g. Yakutsk, Moscow, Europe, UTC):" 10 58 "UTC" 3>&1 1>&2 2>&3) || exit 0
         [ -z "$TZ_QUERY" ] && TZ_QUERY="UTC"
         if [ "$TZ_QUERY" = "UTC" ] || [ "$TZ_QUERY" = "utc" ]; then
@@ -218,22 +220,22 @@ configure_system_options() {
         fi
     done
 
-    PROF_CHOICE=$($UI --clear --title "Step 5/6 — Software Profile" \
+    PROF_CHOICE=$($UI --clear --title "Step 5/6 - Software Profile" \
         --menu "Choose package bundle to install:" 14 64 3 \
         "standard"  "Standard CLI (fastfetch, curl, nano, htop, git)" \
         "developer" "Developer (Standard + gcc, make, musl-dev, python3)" \
         "minimal"   "Minimal (Base system + tzdata + sudo only)" 3>&1 1>&2 2>&3) || exit 0
 
-    SVC_CHOICES=$($UI --clear --title "Step 5/6 — Services at Boot" \
+    SVC_CHOICES=$($UI --clear --title "Step 5/6 - Services at Boot" \
         --checklist "Select background services to enable automatically:" 13 62 3 \
         "kesweb" "Web Control Panel & File Manager (port 8080)" "OFF" \
         "sshd"   "OpenSSH Remote Server (port 22)" "OFF" 3>&1 1>&2 2>&3) || exit 0
 
-    SWAP_SIZE=$($UI --clear --title "Step 5/6 — Swapfile" \
+    SWAP_SIZE=$($UI --clear --title "Step 5/6 - Swapfile" \
         --inputbox "Enter /swapfile size (e.g. 2G, 4G, or 0 to disable):" 10 54 "2G" 3>&1 1>&2 2>&3) || exit 0
 }
 run_installation() {
-    $UI --clear --title "Step 6/6 — Ready to Install" \
+    $UI --clear --title "Step 6/6 - Ready to Install" \
         --yesno "Installation Summary:\n\n  Target Disk : $DISK ($PART_MODE / $ROOT_FS)\n  Boot Mode   : $BOOT_MODE\n  Hostname    : $NEW_HOST\n  User        : ${NEW_USER:-root only}\n  Timezone    : $TZ_NAME\n  Profile     : $PROF_CHOICE\n  Services    : ${SVC_CHOICES:-none}\n  Swapfile    : ${SWAP_SIZE:-0}\n\nProceed with installation?" 18 60 || exit 0
 
     clear

@@ -19,7 +19,6 @@ build_web_app() {
 
     cat << 'CGI_EOF' > "$WEB_ROOT/cgi-bin/index.cgi"
 #!/bin/sh
-printf "Content-Type: text/html; charset=utf-8\r\n\r\n"
 
 ESC=$(printf '\033')
 strip_ansi() {
@@ -30,23 +29,80 @@ urldecode() {
     printf '%b' "$(echo "$1" | sed 's/+/ /g; s/%/\\x/g')"
 }
 
+RAW_TAB=$(echo "$QUERY_STRING" | sed -n 's/.*tab=\([^&]*\).*/\1/p')
 RAW_ACT=$(echo "$QUERY_STRING" | sed -n 's/.*action=\([^&]*\).*/\1/p')
 RAW_SVC=$(echo "$QUERY_STRING" | sed -n 's/.*svc=\([^&]*\).*/\1/p')
 RAW_PKG=$(echo "$QUERY_STRING" | sed -n 's/.*pkg=\([^&]*\).*/\1/p')
 RAW_CMD=$(echo "$QUERY_STRING" | sed -n 's/.*cmd=\([^&]*\).*/\1/p')
+RAW_DIR=$(echo "$QUERY_STRING" | sed -n 's/.*dir=\([^&]*\).*/\1/p')
+RAW_FILE=$(echo "$QUERY_STRING" | sed -n 's/.*file=\([^&]*\).*/\1/p')
 
+TAB=$(urldecode "$RAW_TAB")
+[ -z "$TAB" ] && TAB="dash"
 ACTION=$(urldecode "$RAW_ACT")
 SVC=$(urldecode "$RAW_SVC")
 PKG=$(urldecode "$RAW_PKG")
 CMD=$(urldecode "$RAW_CMD")
+CUR_DIR=$(urldecode "$RAW_DIR")
+[ -z "$CUR_DIR" ] && CUR_DIR="/"
+TARGET_FILE=$(urldecode "$RAW_FILE")
+
+# --- Direct File Download Handler ---
+if [ "$ACTION" = "download" ] && [ -f "$TARGET_FILE" ]; then
+    FNAME=$(basename "$TARGET_FILE")
+    FSIZE=$(wc -c < "$TARGET_FILE")
+    printf "Content-Type: application/octet-stream\r\n"
+    printf "Content-Disposition: attachment; filename=\"%s\"\r\n" "$FNAME"
+    printf "Content-Length: %s\r\n\r\n" "$FSIZE"
+    cat "$TARGET_FILE"
+    exit 0
+fi
+
+printf "Content-Type: text/html; charset=utf-8\r\n\r\n"
 
 MSG=""
 CMD_OUT=""
 
+# --- Multipart File Upload Handler (POST) ---
+if [ "$REQUEST_METHOD" = "POST" ] && [ "$ACTION" = "upload" ]; then
+    TMP_UP=$(mktemp /tmp/kesweb_up.XXXXXX)
+    dd bs=1 count="${CONTENT_LENGTH:-0}" of="$TMP_UP" 2>/dev/null || true
+    UP_NAME=$(awk 'NR==2 { match($0, /filename="[^"]*"/); if (RSTART) { s=substr($0, RSTART+10, RLENGTH-11); print s; } exit }' "$TMP_UP")
+    if [ -n "$UP_NAME" ]; then
+        CLEAN_NAME=$(basename "$UP_NAME")
+        DEST_PATH="${CUR_DIR%/}/${CLEAN_NAME}"
+        awk '
+            NR == 1 { bound = $0; sub(/\r$/, "", bound); next }
+            !in_body && /^\r?$/ { in_body = 1; next }
+            in_body {
+                if (index($0, bound) == 1) exit
+                if (prev != "") print prev
+                prev = $0
+            }
+            END {
+                if (prev != "") {
+                    sub(/\r$/, "", prev)
+                    printf "%s", prev
+                }
+            }
+        ' "$TMP_UP" > "$DEST_PATH"
+        MSG="Uploaded: $DEST_PATH"
+    else
+        MSG="Upload failed: no file selected"
+    fi
+    rm -f "$TMP_UP"
+    TAB="files"
+fi
 case "$ACTION" in
     start)   MSG=$(kessvc start "$SVC" 2>&1 | strip_ansi) ;;
     stop)    MSG=$(kessvc stop "$SVC" 2>&1 | strip_ansi) ;;
     restart) MSG=$(kessvc restart "$SVC" 2>&1 | strip_ansi) ;;
+    del_file)
+        if [ -f "$TARGET_FILE" ]; then
+            rm -f "$TARGET_FILE" && MSG="Deleted: $TARGET_FILE"
+        fi
+        TAB="files"
+        ;;
     install)
         if [ -n "$PKG" ]; then
             CMD_OUT=$(kespkg install "$PKG" 2>&1 | tr '\r' '\n' | strip_ansi)
@@ -60,7 +116,7 @@ case "$ACTION" in
         fi
         ;;
     reboot)
-        echo "<html><body style='background:#0d1117;color:#58a6ff;font-family:monospace;padding:40px'><h2>Rebooting KestrelLinux 2.3...</h2></body></html>"
+        echo "<html><body style='background:#0d1117;color:#58a6ff;font-family:monospace;padding:40px'><h2>Rebooting KestrelLinux 2.4...</h2></body></html>"
         (sleep 1 && reboot -f) &
         exit 0
         ;;
@@ -83,22 +139,27 @@ cat << HTML_EOF
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>$HOST — KestrelLinux 2.3</title>
+<title>$HOST — KestrelLinux 2.4</title>
 <style>
   body { background: #0d1117; color: #c9d1d9; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0; padding: 20px; }
-  .wrap { max-width: 860px; margin: 0 auto; }
-  .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #30363d; padding-bottom: 12px; margin-bottom: 20px; }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  .hdr { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #30363d; padding-bottom: 12px; margin-bottom: 16px; flex-wrap: wrap; gap: 8px; }
   h1 { font-size: 18px; margin: 0; color: #58a6ff; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+  .tab { padding: 6px 14px; border-radius: 5px; text-decoration: none; font-size: 13px; border: 1px solid #30363d; color: #8b949e; background: #161b22; }
+  .tab.active { border-color: #58a6ff; color: #58a6ff; font-weight: bold; }
   .card { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
   .title { font-size: 12px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 10px; }
   .bar-bg { background: #21262d; height: 10px; border-radius: 4px; overflow: hidden; margin: 6px 0 12px; }
   .bar-fg { background: #2ea043; height: 100%; width: ${MEM_PCT}%; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  td, th { text-align: left; padding: 8px 4px; border-bottom: 1px solid #21262d; }
-  .btn { display: inline-block; padding: 5px 12px; border-radius: 4px; text-decoration: none; font-size: 12px; border: 1px solid #30363d; color: #c9d1d9; background: #21262d; cursor: pointer; font-family: inherit; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { text-align: left; padding: 8px 6px; border-bottom: 1px solid #21262d; }
+  .btn { display: inline-block; padding: 4px 10px; border-radius: 4px; text-decoration: none; font-size: 12px; border: 1px solid #30363d; color: #c9d1d9; background: #21262d; cursor: pointer; font-family: inherit; }
   .btn:hover { border-color: #58a6ff; color: #58a6ff; }
   .btn-green { border-color: #2ea043; color: #3fb950; }
   .btn-red { border-color: #f85149; color: #f85149; }
+  .link { color: #58a6ff; text-decoration: none; font-weight: bold; }
+  .link:hover { text-decoration: underline; }
   input[type=text] { background: #0d1117; border: 1px solid #30363d; color: #c9d1d9; padding: 6px 10px; border-radius: 4px; font-family: inherit; font-size: 13px; width: 65%; }
   input[type=text]:focus { outline: none; border-color: #58a6ff; }
   pre { background: #0d1117; border: 1px solid #30363d; padding: 12px; border-radius: 4px; overflow-x: auto; font-size: 12px; color: #8b949e; margin-top: 10px; white-space: pre-wrap; }
@@ -110,17 +171,64 @@ cat << HTML_EOF
 <body>
 <div class="wrap">
   <div class="hdr">
-    <h1>:: KestrelLinux 2.3 — $HOST</h1>
+    <h1>:: KestrelLinux 2.4 — $HOST</h1>
     <div>
-      <a class="btn" href="/cgi-bin/index.cgi">Refresh</a>
-      <a class="btn" href="/cgi-bin/index.cgi?action=run&cmd=keshw">Hardware</a>
+      <a class="btn" href="/cgi-bin/index.cgi?tab=$TAB&dir=$CUR_DIR">Refresh</a>
+      <a class="btn" href="/cgi-bin/index.cgi?tab=dash&action=run&cmd=keshw">Hardware</a>
       <a class="btn btn-red" href="/cgi-bin/index.cgi?action=reboot" onclick="return confirm('Reboot system now?')">Reboot</a>
     </div>
+  </div>
+
+  <div class="tabs">
+    <a class="tab $([ "$TAB" = "dash" ] && echo "active")" href="/cgi-bin/index.cgi?tab=dash">Dashboard</a>
+    <a class="tab $([ "$TAB" = "files" ] && echo "active")" href="/cgi-bin/index.cgi?tab=files&dir=/">Files</a>
   </div>
 HTML_EOF
 
 [ -n "$MSG" ] && echo "<div class='notice'>$MSG</div>"
-cat << HTML_EOF
+if [ "$TAB" = "files" ]; then
+    [ ! -d "$CUR_DIR" ] && CUR_DIR="/"
+    PARENT_DIR=$(dirname "$CUR_DIR")
+    cat << HTML_EOF
+  <div class="card">
+    <div class="title">File Manager — $CUR_DIR</div>
+    <div style="margin-bottom:12px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <a class="btn" href="/cgi-bin/index.cgi?tab=files&dir=/">/</a>
+      <a class="btn" href="/cgi-bin/index.cgi?tab=files&dir=/home">/home</a>
+      <a class="btn" href="/cgi-bin/index.cgi?tab=files&dir=/etc">/etc</a>
+      <a class="btn" href="/cgi-bin/index.cgi?tab=files&dir=/var/log">/var/log</a>
+      <a class="btn" href="/cgi-bin/index.cgi?tab=files&dir=/tmp">/tmp</a>
+    </div>
+    <form method="post" enctype="multipart/form-data" action="/cgi-bin/index.cgi?tab=files&action=upload&dir=$CUR_DIR" style="margin-bottom:14px;padding:10px;background:#0d1117;border:1px solid #30363d;border-radius:4px;">
+      <span style="font-size:12px;color:#8b949e;">Upload to <b>$CUR_DIR</b>: </span>
+      <input type="file" name="file" style="color:#c9d1d9;font-size:12px;">
+      <button class="btn btn-green" type="submit">Upload</button>
+    </form>
+    <table>
+      <tr><th>Name</th><th>Size</th><th>Actions</th></tr>
+HTML_EOF
+
+    if [ "$CUR_DIR" != "/" ]; then
+        echo "<tr><td><a class='link' href='/cgi-bin/index.cgi?tab=files&dir=$PARENT_DIR'>.. (parent directory)</a></td><td>-</td><td>-</td></tr>"
+    fi
+
+    for item in "$CUR_DIR"/*; do
+        [ -e "$item" ] || continue
+        BNAME=$(basename "$item")
+        if [ -d "$item" ]; then
+            echo "<tr><td><a class='link' href='/cgi-bin/index.cgi?tab=files&dir=$item'>[DIR] $BNAME/</a></td><td>-</td><td><a class='btn' href='/cgi-bin/index.cgi?tab=files&dir=$item'>Open</a></td></tr>"
+        else
+            SZ=$(ls -lh "$item" 2>/dev/null | awk '{print $5}')
+            echo "<tr><td>$BNAME</td><td>${SZ:-0}</td><td>"
+            echo "<a class='btn btn-green' href='/cgi-bin/index.cgi?action=download&file=$item'>Download</a> "
+            echo "<a class='btn btn-red' href='/cgi-bin/index.cgi?tab=files&action=del_file&dir=$CUR_DIR&file=$item' onclick=\"return confirm('Delete $BNAME?')\">Delete</a>"
+            echo "</td></tr>"
+        fi
+    done
+
+    echo "</table></div>"
+else
+    cat << HTML_EOF
   <div class="card">
     <div class="title">System & Resources</div>
     <div>Kernel: <b>$KERNEL</b> &nbsp;|&nbsp; Disk (/): <b>$DISK_INFO</b></div>
@@ -132,23 +240,25 @@ cat << HTML_EOF
   <div class="card">
     <div class="title">Quick Terminal & Package Installer</div>
     <form method="get" action="/cgi-bin/index.cgi" style="margin-bottom:10px;">
+      <input type="hidden" name="tab" value="dash">
       <input type="hidden" name="action" value="run">
-      <input type="text" name="cmd" placeholder="Run shell command (e.g. keshw, free -h, kespkg list)..." value="">
+      <input type="text" name="cmd" placeholder="Run shell command (e.g. keshw, free -h, kespkg list)...">
       <button class="btn btn-green" type="submit">Run</button>
     </form>
     <form method="get" action="/cgi-bin/index.cgi">
+      <input type="hidden" name="tab" value="dash">
       <input type="hidden" name="action" value="install">
       <input type="text" name="pkg" placeholder="Install package via kespkg (e.g. openssh-server, htop)...">
       <button class="btn" type="submit">Install</button>
     </form>
 HTML_EOF
 
-if [ -n "$CMD_OUT" ]; then
-    SAFE_OUT=$(echo "$CMD_OUT" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-    echo "<pre>$SAFE_OUT</pre>"
-fi
+    if [ -n "$CMD_OUT" ]; then
+        SAFE_OUT=$(echo "$CMD_OUT" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+        echo "<pre>$SAFE_OUT</pre>"
+    fi
 
-cat << HTML_EOF
+    cat << HTML_EOF
   </div>
 
   <div class="card">
@@ -157,28 +267,24 @@ cat << HTML_EOF
       <tr><th>Service</th><th>Status</th><th>Actions</th></tr>
 HTML_EOF
 
-ALL_SVCS=$( (cat /etc/kessvc.enabled 2>/dev/null; ls /var/run/kessvc/*.pid 2>/dev/null | xargs -r -n1 basename | sed 's/\.pid$//'; echo "sshd") | sort -u )
-for s in $ALL_SVCS; do
-    [ -z "$s" ] && continue
-    if [ -f "/var/run/kessvc/${s}.pid" ] && kill -0 "$(cat "/var/run/kessvc/${s}.pid")" 2>/dev/null; then
-        ST="<span class='ok'>running</span>"
-    else
-        ST="<span class='stop'>stopped</span>"
-    fi
-    echo "<tr><td><b>$s</b></td><td>$ST</td><td>"
-    echo "<a class='btn' href='/cgi-bin/index.cgi?action=start&svc=$s'>Start</a>"
-    echo "<a class='btn' href='/cgi-bin/index.cgi?action=stop&svc=$s'>Stop</a>"
-    echo "<a class='btn' href='/cgi-bin/index.cgi?action=restart&svc=$s'>Restart</a>"
-    echo "</td></tr>"
-done
+    ALL_SVCS=$( (cat /etc/kessvc.enabled 2>/dev/null; ls /var/run/kessvc/*.pid 2>/dev/null | xargs -r -n1 basename | sed 's/\.pid$//'; echo "sshd") | sort -u )
+    for s in $ALL_SVCS; do
+        [ -z "$s" ] && continue
+        if [ -f "/var/run/kessvc/${s}.pid" ] && kill -0 "$(cat "/var/run/kessvc/${s}.pid")" 2>/dev/null; then
+            ST="<span class='ok'>running</span>"
+        else
+            ST="<span class='stop'>stopped</span>"
+        fi
+        echo "<tr><td><b>$s</b></td><td>$ST</td><td>"
+        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=start&svc=$s'>Start</a>"
+        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=stop&svc=$s'>Stop</a>"
+        echo "<a class='btn' href='/cgi-bin/index.cgi?tab=dash&action=restart&svc=$s'>Restart</a>"
+        echo "</td></tr>"
+    done
+    echo "</table></div>"
+fi
 
-cat << HTML_EOF
-    </table>
-  </div>
-</div>
-</body>
-</html>
-HTML_EOF
+echo "</div></body></html>"
 CGI_EOF
 
     chmod +x "$WEB_ROOT/cgi-bin/index.cgi"

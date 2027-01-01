@@ -6,12 +6,19 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+trap '' INT TSTP QUIT
+
 export TERMINFO=/etc/terminfo
 [ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
+export NCURSES_NO_UTF8_ACS=1
 
 WPA_CONF="/etc/wpa_supplicant/wpa_supplicant.conf"
-BACKTITLE="KestrelLinux 2.8 Network Manager -- https://github.com/xfcruger/kestrellinux"
-UI="dialog --ascii-lines --colors --backtitle"
+FOOTER_TEXT="KestrelLinux 2.8  |  https://github.com"
+UI="dialog --ascii-lines --colors --no-shadow"
+
+tui() {
+    $UI "$@"
+}
 
 ensure_tools() {
     local MISSING=""
@@ -35,13 +42,13 @@ get_wifi_iface() {
 wifi_connect_menu() {
     local WDEV=$(get_wifi_iface)
     if [ -z "$WDEV" ]; then
-        $UI "$BACKTITLE" --title "Wi-Fi" \
+        tui --title " Wi-Fi " \
             --msgbox "\n\Z1No wireless (Wi-Fi) network adapter detected on this machine.\Zn" 8 58
         return 1
     fi
 
     ip link set "$WDEV" up 2>/dev/null || true
-    $UI "$BACKTITLE" --title "Scanning" \
+    tui --title " Scanning " \
         --infobox "\nScanning Wi-Fi networks on \Z4$WDEV\Zn..." 6 48
 
     local SCAN_RAW=$(iw dev "$WDEV" scan 2>/dev/null | awk '
@@ -56,7 +63,7 @@ wifi_connect_menu() {
     ' | sort -u)
 
     if [ -z "$SCAN_RAW" ]; then
-        $UI "$BACKTITLE" --title "Wi-Fi" \
+        tui --title " Wi-Fi " \
             --msgbox "\nNo Wi-Fi networks found in range." 7 44
         return 1
     fi
@@ -72,7 +79,7 @@ wifi_connect_menu() {
 
     if [ ! -s "$TMP_LIST" ]; then
         rm -f "$TMP_LIST"
-        $UI "$BACKTITLE" --title "Wi-Fi" --msgbox "\nNo named SSIDs broadcast nearby." 7 44
+        tui --title " Wi-Fi " --msgbox "\nNo named SSIDs broadcast nearby." 7 44
         return 1
     fi
 
@@ -82,8 +89,8 @@ wifi_connect_menu() {
     done < "$TMP_LIST"
 
     local CHOICE
-    CHOICE=$($UI "$BACKTITLE" --title " Select Wi-Fi ($WDEV) " \
-        --menu "Use UP and DOWN keys to navigate menus. Use TAB to switch buttons." 17 64 8 "$@" 3>&1 1>&2 2>&3)
+    CHOICE=$(tui --title " Select Wi-Fi ($WDEV) " \
+        --menu "Choose a wireless network to connect:" 17 64 8 "$@" 3>&1 1>&2 2>&3)
     [ $? -ne 0 ] && { rm -f "$TMP_LIST"; return 0; }
 
     local SEL_SSID=$(awk -F'|' -v n="$CHOICE" '$1 == n {print $2}' "$TMP_LIST")
@@ -92,12 +99,12 @@ wifi_connect_menu() {
 
     local PASS=""
     if [ "$SEL_SEC" != "OPEN" ]; then
-        PASS=$($UI "$BACKTITLE" --title "Wi-Fi Password" \
+        PASS=$(tui --title " Wi-Fi Password " \
             --insecure --passwordbox "\nEnter Wi-Fi password for:\n\Z4$SEL_SSID\Zn" 10 52 3>&1 1>&2 2>&3)
         [ $? -ne 0 ] && return 0
     fi
 
-    $UI "$BACKTITLE" --title "Connecting" \
+    tui --title " Connecting " \
         --infobox "\nConnecting to \Z4$SEL_SSID\Zn..." 6 48
 
     mkdir -p "$(dirname "$WPA_CONF")"
@@ -126,10 +133,10 @@ EOF
 
     local NEW_IP=$(ip -4 addr show "$WDEV" | awk '/inet / {sub(/\/.*/, "", $2); print $2; exit}')
     if [ -n "$NEW_IP" ]; then
-        $UI "$BACKTITLE" --title "Connected" \
+        tui --title " Connected " \
             --msgbox "\nSuccessfully connected to \Z4$SEL_SSID\Zn!\n\n  Interface  : $WDEV\n  IP Address : \Z2$NEW_IP\Zn" 10 52
     else
-        $UI "$BACKTITLE" --title "Connection Failed" \
+        tui --title " Connection Failed " \
             --msgbox "\n\Z1Failed to obtain IP address from $SEL_SSID.\Zn\nCheck password or router DHCP." 9 54
     fi
 }
@@ -144,17 +151,17 @@ ethernet_menu() {
     done
 
     if [ $# -eq 0 ]; then
-        $UI "$BACKTITLE" --title "Ethernet" \
+        tui --title " Ethernet " \
             --msgbox "\nNo wired Ethernet adapters found." 7 44
         return 0
     fi
 
     local ETH_DEV
-    ETH_DEV=$($UI "$BACKTITLE" --title " Select the network interface to configure " \
-        --menu "Use UP and DOWN keys to navigate menus. Use TAB to switch between buttons and ENTER to select." 15 68 5 "$@" 3>&1 1>&2 2>&3) || return 0
+    ETH_DEV=$(tui --title " Select Interface " \
+        --menu "Choose wired Ethernet interface to configure:" 15 66 5 "$@" 3>&1 1>&2 2>&3) || return 0
 
     local MODE
-    MODE=$($UI "$BACKTITLE" --title "Configure $ETH_DEV" \
+    MODE=$(tui --title " Configure $ETH_DEV " \
         --menu "Choose IP configuration method:" 12 56 2 \
         "dhcp"   "Automatic IP via DHCP (Recommended)" \
         "static" "Manual Static IPv4 address" 3>&1 1>&2 2>&3) || return 0
@@ -162,16 +169,16 @@ ethernet_menu() {
     ip link set "$ETH_DEV" up 2>/dev/null || true
 
     if [ "$MODE" = "dhcp" ]; then
-        $UI "$BACKTITLE" --title "DHCP" \
+        tui --title " DHCP " \
             --infobox "\nRequesting IP via DHCP on \Z4$ETH_DEV\Zn..." 6 48
         udhcpc -i "$ETH_DEV" -t 5 -n -q >/dev/null 2>&1
     else
         local S_IP S_GW S_DNS
-        S_IP=$($UI "$BACKTITLE" --title "Static IP ($ETH_DEV)" \
+        S_IP=$(tui --title " Static IP ($ETH_DEV) " \
             --inputbox "\nEnter IPv4 address with CIDR mask:" 10 50 "192.168.1.100/24" 3>&1 1>&2 2>&3) || return 0
-        S_GW=$($UI "$BACKTITLE" --title "Default Gateway" \
+        S_GW=$(tui --title " Default Gateway " \
             --inputbox "\nEnter Gateway IPv4 address:" 10 50 "192.168.1.1" 3>&1 1>&2 2>&3) || return 0
-        S_DNS=$($UI "$BACKTITLE" --title "DNS Server" \
+        S_DNS=$(tui --title " DNS Server " \
             --inputbox "\nEnter primary DNS server:" 10 50 "1.1.1.1" 3>&1 1>&2 2>&3) || return 0
 
         ip addr flush dev "$ETH_DEV" 2>/dev/null || true
@@ -183,10 +190,10 @@ ethernet_menu() {
 
     local ETH_IP=$(ip -4 addr show "$ETH_DEV" | awk '/inet / {sub(/\/.*/, "", $2); print $2; exit}')
     if [ -n "$ETH_IP" ]; then
-        $UI "$BACKTITLE" --title "Connected" \
+        tui --title " Connected " \
             --msgbox "\nInterface  : \Z4$ETH_DEV\Zn\nIP Address : \Z2$ETH_IP\Zn" 9 46
     else
-        $UI "$BACKTITLE" --title "Error" \
+        tui --title " Error " \
             --msgbox "\n\Z1Failed to configure IP on $ETH_DEV.\Zn" 8 48
     fi
 }
@@ -206,35 +213,35 @@ status_menu() {
     local DNS=$(awk '/nameserver/ {printf "%s ", $2}' /etc/resolv.conf)
     INFO="${INFO}  Gateway : ${GW:-none}\n  DNS     : ${DNS:-none}"
 
-    $UI "$BACKTITLE" --title " Network Status & IP " --msgbox "$INFO" 16 58
+    tui --title " Network Status & IP " --msgbox "$INFO" 16 58
 }
 
 disconnect_wifi() {
     killall wpa_supplicant 2>/dev/null || true
     local WDEV=$(get_wifi_iface)
     [ -n "$WDEV" ] && ip addr flush dev "$WDEV" 2>/dev/null || true
-    $UI "$BACKTITLE" --title "Disconnected" --msgbox "\nWi-Fi disconnected." 7 38
+    tui --title " Disconnected " --msgbox "\nWi-Fi disconnected." 7 38
 }
 
 ensure_tools
 
 while true; do
-    MAIN_CHOICE=$($UI "$BACKTITLE" --title " KestrelLinux Network Menu " \
-        --cancel-label "Exit" \
-        --menu "Use UP and DOWN keys to navigate menus. Use TAB to switch between buttons and ENTER to select." 17 70 5 \
-        "Wi-Fi"      "Scan and connect to a wireless network" \
-        "Ethernet"   "Configure wired Ethernet (DHCP or Static IP)" \
-        "Status"     "View active interfaces, IP addresses & DNS" \
-        "Disconnect" "Disconnect active Wi-Fi connection" \
-        "Exit"       "Exit network manager" 3>&1 1>&2 2>&3)
+    MAIN_CHOICE=$(tui --title " KestrelLinux 2.8 Network " \
+        --cancel-label "Quit" \
+        --menu "Configure network interfaces and wireless connections:" 17 70 5 \
+        "1.Wi-Fi"      "Scan and connect to a wireless network" \
+        "2.Ethernet"   "Configure wired Ethernet (DHCP or Static IP)" \
+        "3.Status"     "View active interfaces, IP addresses & DNS" \
+        "4.Disconnect" "Disconnect active Wi-Fi connection" \
+        "5.Quit"       "Return to previous screen" 3>&1 1>&2 2>&3)
 
     [ $? -ne 0 ] && break
     case "$MAIN_CHOICE" in
-        Wi-Fi)      wifi_connect_menu ;;
-        Ethernet)   ethernet_menu ;;
-        Status)     status_menu ;;
-        Disconnect) disconnect_wifi ;;
-        Exit)       break ;;
+        1.Wi-Fi)      wifi_connect_menu ;;
+        2.Ethernet)   ethernet_menu ;;
+        3.Status)     status_menu ;;
+        4.Disconnect) disconnect_wifi ;;
+        5.Quit)       break ;;
     esac
 done
 

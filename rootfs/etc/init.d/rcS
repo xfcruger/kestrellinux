@@ -2,6 +2,10 @@
 
 mount -a 2>/dev/null || true
 mkdir -p /tmp /root /var/run /var/log
+chmod 666 /dev/null /dev/zero /dev/tty /dev/ptmx 2>/dev/null || true
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+mount -t tmpfs shm /dev/shm 2>/dev/null || true
 chmod 1777 /tmp
 
 hostname -F /etc/hostname 2>/dev/null || true

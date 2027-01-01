@@ -2,7 +2,8 @@
 set -e
 
 DISTRO_NAME="kestrellinux"
-VERSION="2.6"
+VERSION="2.7"
+CODENAME="marlin"
 ARCH="x86_64"
 ISO_NAME="${DISTRO_NAME}-${VERSION}-${ARCH}.iso"
 

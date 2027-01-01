@@ -10,7 +10,7 @@ read_secret() {
 
 clear
 echo "=========================================================="
-echo "          StarkyLinux 2.0 Interactive Installer           "
+echo "          KestrelLinux 2.1 Interactive Installer          "
 echo "=========================================================="
 echo ""
 
@@ -35,9 +35,9 @@ echo ""
 
 # --- STEP 3: System Hostname ---
 echo "[3/7] System Hostname"
-printf "Enter hostname [default: starkylinux]: "
+printf "Enter hostname [default: kestrellinux]: "
 read -r NEW_HOST
-[ -z "$NEW_HOST" ] && NEW_HOST="starkylinux"
+[ -z "$NEW_HOST" ] && NEW_HOST="kestrellinux"
 echo ""
 
 # --- STEP 4: Users & Passwords (Asked upfront!) ---
@@ -87,7 +87,7 @@ echo ""
 # --- STEP 5: Arch-style Numbered World Timezone Selector ---
 echo "[5/7] Timezone Configuration"
 echo "-> Loading world timezone database (tzdata)..."
-[ -d /usr/share/zoneinfo/Europe ] || starky-pkg install tzdata >/dev/null 2>&1
+[ -d /usr/share/zoneinfo/Europe ] || kespkg install tzdata >/dev/null 2>&1
 
 TZ_NAME="UTC"
 while true; do
@@ -195,13 +195,13 @@ echo "$DISK" | grep -qE "(nvme|mmcblk)" && PART_PREFIX="${DISK}p"
 
 echo ""
 echo "-> [1/5] Installing disk and bootloader tools..."
-starky-pkg install e2fsprogs sfdisk grub
+kespkg install e2fsprogs sfdisk grub
 
 if [ -d /sys/firmware/efi ]; then
     BOOT_MODE="UEFI"
     EFI_PART="${PART_PREFIX}1"
     ROOT_PART="${PART_PREFIX}2"
-    starky-pkg install dosfstools grub-efi efibootmgr
+    kespkg install dosfstools grub-efi efibootmgr
 
     echo "-> [2/5] Partitioning $DISK (GPT / UEFI)..."
     sfdisk --delete "$DISK" >/dev/null 2>&1 || true
@@ -211,11 +211,11 @@ if [ -d /sys/firmware/efi ]; then
     sleep 1
 
     mkfs.vfat -F 32 -n EFI "$EFI_PART" >/dev/null
-    mkfs.ext4 -F -q -L STARKY_ROOT "$ROOT_PART"
+    mkfs.ext4 -F -q -L KESTREL_ROOT "$ROOT_PART"
 else
     BOOT_MODE="BIOS"
     ROOT_PART="${PART_PREFIX}1"
-    starky-pkg install grub-bios
+    kespkg install grub-bios
 
     echo "-> [2/5] Partitioning $DISK (MBR / Legacy BIOS)..."
     sfdisk --delete "$DISK" >/dev/null 2>&1 || true
@@ -224,7 +224,7 @@ else
     mdev -s
     sleep 1
 
-    mkfs.ext4 -F -q -L STARKY_ROOT "$ROOT_PART"
+    mkfs.ext4 -F -q -L KESTREL_ROOT "$ROOT_PART"
 fi
 
 ROOT_UUID=$(blkid "$ROOT_PART" | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
@@ -237,7 +237,7 @@ if [ "$BOOT_MODE" = "UEFI" ]; then
     mount "$EFI_PART" /mnt/target/boot/efi
 fi
 
-echo "-> [3/5] Copying StarkyLinux 2.0 base system..."
+echo "-> [3/5] Copying KestrelLinux 2.1 base system..."
 mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home
 chmod 1777 /mnt/target/tmp
 
@@ -245,7 +245,7 @@ for dir in bin sbin etc lib root usr var; do
     [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/
 done
 # Remove installer from target disk (keep only on Live CD)
-rm -f /mnt/target/usr/bin/starky-install
+rm -f /mnt/target/usr/bin/kesinstall
 
 # Copy kernel & initrd
 mkdir -p /mnt/media
@@ -264,7 +264,6 @@ for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdb /dev/sdc; do
 done
 rmdir /mnt/media 2>/dev/null || true
 [ ! -f /mnt/target/boot/vmlinuz-6.8 ] && { echo "Error: vmlinuz not found on boot media."; exit 1; }
-
 # Apply Hostname, fstab, Timezone & Login Mode
 echo "$NEW_HOST" > /mnt/target/etc/hostname
 echo "127.0.0.1 localhost $NEW_HOST" > /mnt/target/etc/hosts
@@ -300,7 +299,7 @@ if [ -n "$ROOT_PASS" ]; then
 fi
 
 if [ "$KEYMAP_MODE" = "ru" ]; then
-    chroot /mnt/target /usr/bin/starky-pkg install bkeymaps >/dev/null
+    chroot /mnt/target /usr/bin/kespkg install bkeymaps >/dev/null
     RU_BMAP=$(find /mnt/target/usr/share/bkeymaps -name "ru*.bmap.gz" | head -n 1)
     [ -n "$RU_BMAP" ] && zcat "$RU_BMAP" > /mnt/target/etc/keymap.bmap
 fi
@@ -314,7 +313,7 @@ case "$PROF_CHOICE" in
 esac
 [ -n "$EXTRA_PKGS" ] && PKGS_TO_INSTALL="$PKGS_TO_INSTALL $EXTRA_PKGS"
 
-chroot /mnt/target /usr/bin/starky-pkg install $PKGS_TO_INSTALL
+chroot /mnt/target /usr/bin/kespkg install $PKGS_TO_INSTALL
 
 if [ -n "$NEW_USER" ]; then
     chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER"
@@ -330,8 +329,8 @@ fi
 echo "-> [5/5] Installing GRUB2 bootloader ($BOOT_MODE)..."
 mkdir -p /mnt/target/etc/default
 cat << EOF > /mnt/target/etc/default/grub
-GRUB_TIMEOUT=2
-GRUB_DISTRIBUTOR="StarkyLinux"
+GRUB_TIMEOUT=3
+GRUB_DISTRIBUTOR="KestrelLinux"
 GRUB_DEFAULT=0
 GRUB_CMDLINE_LINUX_DEFAULT="rootwait loglevel=3 console=tty1"
 GRUB_DISABLE_OS_PROBER=true
@@ -351,6 +350,7 @@ sync
 
 echo ""
 echo "=========================================================="
-echo "  StarkyLinux 2.0 installed and configured successfully!  "
-echo "  Remove Live CD and type 'reboot'.                       "
+echo " KestrelLinux 2.1 installed and configured successfully!  "
+echo " Remove Live CD and type 'reboot'.                        "
 echo "=========================================================="
+

@@ -45,7 +45,7 @@ cat << 'EOF'
  | . \  __/\__ \ |_| | |  __/ | |___| | | | | |_| |>  < 
  |_|\_\___||___/\__|_|  \___|_|_____|_|_| |_|\__,_/_/\_\
                                                         
-    Welcome to KestrelLinux 2.3! (Minimal x86_64)
+    Welcome to KestrelLinux 2.4! (Minimal x86_64)
     Commands: kespkg (pkg), kesinstall, kessvc, kesweb, keshw
 
 EOF

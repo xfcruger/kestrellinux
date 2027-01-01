@@ -11,10 +11,6 @@ chmod 1777 /tmp
 hostname -F /etc/hostname 2>/dev/null || true
 echo "0 0 0 0" > /proc/sys/kernel/printk
 
-# Load saved keyboard layout if configured
-[ -f /etc/keymap.bmap ] && loadkmap < /etc/keymap.bmap 2>/dev/null || true
-[ -f /etc/consolefont.psf.gz ] && zcat /etc/consolefont.psf.gz | loadfont 2>/dev/null || true
-
 # Enable compressed ZRAM swap (50% of total RAM)
 if [ -b /dev/zram0 ]; then
     TOTAL_KB=$(awk '/MemTotal:/ {print $2}' /proc/meminfo)

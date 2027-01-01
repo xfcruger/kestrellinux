@@ -328,39 +328,50 @@ install_many() {
     done < "$PLAN_FILE"
     printf "  \033[1;36mTotal Installed Size:\033[0m \033[1m%s\033[0m\n\n" "$(fmt_size "$TOTAL_BYTES")"
 
+    printf "\033[1;36m::\033[0m \033[1mInstall? [y/N]:\033[0m "
+    read -r ANS
+    case "$ANS" in
+        y|Y|yes|YES) ;;
+        *)
+            rm -f "$PLAN_FILE"
+            wrn "installation aborted"
+            return 0
+            ;;
+    esac
+    echo ""
+
     stty -echo 2>/dev/null || true
 
+    # Phase 1: 8-thread parallel download
     local DONE=0 JOBS=0
     while IFS='	' read -r PKG REPO VER MAN DEPS DESC SZ; do
         local APK_FILE="${PKG}-${VER}.apk"
-        local TAG_STR="\033[2m[dep] ${PKG}\033[0m"
-        [ "$MAN" = "1" ] && TAG_STR="\033[1;32m[new]\033[0m \033[1m${PKG}\033[0m"
-
         if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
             fetch_file "${CACHE_DIR}/${APK_FILE}" "${MIRROR_HOST}${BASE_PATH}/${REPO}/${ARCH}/${APK_FILE}" &
             JOBS=$((JOBS + 1))
-            draw_bar "$((DONE + JOBS))" "$TOTAL" "downloading" "$TAG_STR"
             if [ "$JOBS" -ge 8 ]; then
                 wait; DONE=$((DONE + JOBS)); JOBS=0
+                draw_bar "$DONE" "$TOTAL" "downloading" "\033[2m(${DONE}/${TOTAL})\033[0m"
             fi
         else
             DONE=$((DONE + 1))
-            draw_bar "$DONE" "$TOTAL" "cached" "$TAG_STR"
+            draw_bar "$DONE" "$TOTAL" "cached" "\033[2m(${DONE}/${TOTAL})\033[0m"
         fi
     done < "$PLAN_FILE"
 
-    if [ "$JOBS" -gt 0 ]; then
-        wait
-    fi
+    [ "$JOBS" -gt 0 ] && wait
     draw_bar "$TOTAL" "$TOTAL" "downloading" "\033[1mcomplete\033[0m"
     echo ""
+    echo ""
 
+    # Phase 2: Sequential installation — each package on its own line in order
     local STEP=0
     while IFS='	' read -r PKG REPO VER MAN DEPS DESC SZ; do
         STEP=$((STEP + 1))
-        local TAG_STR="\033[2m[dep] ${PKG}\033[0m"
+        local TAG_STR="\033[2m[dep]\033[0m ${PKG}"
         [ "$MAN" = "1" ] && TAG_STR="\033[1;32m[new]\033[0m \033[1m${PKG}\033[0m"
-        draw_bar "$STEP" "$TOTAL" "installing" "$TAG_STR"
+
+        printf "\033[1;36m..\033[0m \033[2m(%d/%d)\033[0m installing %b \033[2m(%s)\033[0m" "$STEP" "$TOTAL" "$TAG_STR" "$VER"
 
         local APK_FILE="${PKG}-${VER}.apk"
         if [ ! -s "${CACHE_DIR}/${APK_FILE}" ]; then
@@ -404,10 +415,11 @@ INFO_EOF
         fi
 
         rm -rf "$TMP_DIR" "${CACHE_DIR}/${APK_FILE}"
+        printf " \033[1;32m[OK]\033[0m\n"
     done < "$PLAN_FILE"
 
-    draw_bar "$TOTAL" "$TOTAL" "installed" "\033[1mcomplete\033[0m"
     echo ""
+    ok "installed \033[1m$TOTAL\033[0m package(s)"
     stty echo 2>/dev/null || true
     rm -f "$PLAN_FILE"
 }

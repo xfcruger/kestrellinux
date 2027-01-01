@@ -404,9 +404,13 @@ INFO_EOF
 ui_selector() {
     ensure_index
     command -v dialog >/dev/null 2>&1 || install_many dialog
+    export TERMINFO=/etc/terminfo
+    [ -d /usr/share/terminfo ] && export TERMINFO=/usr/share/terminfo
+    export NCURSES_NO_UTF8_ACS=1
+
     local QUERY="$1"
     if [ -z "$QUERY" ]; then
-        QUERY=$(dialog --clear --title "kespkg 2.8 — Interactive Search" \
+        QUERY=$(dialog --ascii-lines --clear --title "kespkg 2.8 - Interactive Search" \
             --inputbox "Enter package name or keyword to search:" 9 52 "" 3>&1 1>&2 2>&3) || { clear; return 0; }
     fi
     [ -z "$QUERY" ] && { clear; return 0; }
@@ -416,13 +420,13 @@ ui_selector() {
             f = db "/" $1 ".info"
             st = "OFF"
             if ((getline l < f) >= 0) { close(f); st = "ON" }
-            printf "%s\t%s — %s\t%s\n", $1, $2, $4, st
+            printf "%s\t%s - %s\t%s\n", $1, $2, $4, st
             if (++c >= 40) exit
         }
     ' "${INDEX_DIR}/ALL.list")
 
     if [ -z "$MATCHES" ]; then
-        dialog --title "kespkg 2.8" --msgbox "No packages found matching '$QUERY'." 7 46
+        dialog --ascii-lines --title "kespkg 2.8" --msgbox "No packages found matching '$QUERY'." 7 46
         clear; return 0
     fi
 
@@ -435,7 +439,7 @@ ui_selector() {
     rm -f "$TMP_M"
 
     local CHOSEN
-    CHOSEN=$(dialog --clear --title "kespkg 2.8 — Select Packages ($QUERY)" \
+    CHOSEN=$(dialog --ascii-lines --clear --title "kespkg 2.8 - Select Packages ($QUERY)" \
         --checklist "Space to toggle, Enter to install selected:" 18 72 10 "$@" 3>&1 1>&2 2>&3) || { clear; return 0; }
     clear
 

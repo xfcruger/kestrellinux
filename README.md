@@ -1,25 +1,84 @@
-# KestrelLinux 2.6 (x86_64)
+# KestrelLinux 2.9 (x86_64)
 
-A fast, minimalist Linux distribution built from scratch using the **Linux 6.8** kernel, **BusyBox**, and **musl libc**, featuring the **kespkg pinkpill** package manager and a unified CLI/Web suite (`kespkg`, `kesinstall`, `kessvc`, `kesweb`, `keshw`).
+A fast, ultra-lightweight, minimalist Linux distribution built from scratch using the **Linux 6.8** kernel, **BusyBox 1.36.1**, and **musl libc**.
 
-## Features
-* **Kernel:** Linux 6.8 with ZRAM LZ4 compressed swap, NVMe, SATA/AHCI, VMware PVSCSI, USB, UEFI/EFIVARFS, EXT4, VFAT, exFAT, NTFS3, ACPI, DRM Framebuffer, Intel/Realtek Ethernet, Laptop Wi-Fi, Audio, and VirtIO support
-* **Userland:** Statically linked BusyBox 1.36.1 + musl libc
-* **System Suite:**
-  * `kespkg pinkpill` (`pkg` / `install` / `remove`) — 8-thread parallel package manager with single-pass dependency resolution, `.pre-install`/`.post-install` script hooks, linear progress bars, `upgrade`, `autoremove`, and automatic `sudo` elevation
-  * `kesinstall` (`setup`) — interactive 6-step UEFI (GPT) & Legacy BIOS (MBR) installer with `UUID` boot, IANA `tzdata` world timezones, custom `/swapfile`, and `sudo` user creation
-  * `kessvc` (`svc`) — lightweight background service manager with boot persistence (`/etc/kessvc.enabled`) and zero-config `sshd` setup
-  * `kesweb` (`web`) — zero-dependency browser control panel on port `8080` with Basic Auth protection (`web auth`), persistent boot mode (`web enable`), CPU/RAM/ZRAM monitoring, service controls & logs, web terminal, package installer, and built-in **File Manager** (`Edit` / `Upload` / `Download` / `Delete`)
-  * `keshw` (`hw`) — hardware, battery, thermal, and kernel PCI driver audit tool
-* **Smart Shell & Boot:** Role-aware colored prompt, port-verified web panel URL & IP/RAM login summary, automatic ZRAM swap (50% of RAM), DHCP networking, and NTP sync
-## Building from Source
+Designed for instant boot, low RAM footprint (powered by LZ4-compressed **ZRAM**), full **UEFI & Legacy BIOS** support, and out-of-the-box offline TUI configuration on laptops, desktops, and virtual machines.
 
-Install the required build dependencies (Debian/Ubuntu):
-```bash
-sudo apt update && sudo apt install -y build-essential libncurses-dev bison flex libssl-dev libelf-dev bc wget cpio xz-utils grub-pc-bin grub-efi-amd64-bin xorriso mtools
+---
+
+## Key Features
+
+- **Custom Linux 6.8 Kernel:** Built-in support for NVMe, SATA/AHCI, VirtIO, VMware PVSCSI, USB storage, Intel/Realtek Wi-Fi (`iwlwifi`, `rtw88`, `rtw89`) & Ethernet, `ext4`, `xfs`, `btrfs`, `vfat`, `exfat`, `ntfs3`, and ZRAM (LZ4).
+- **Offline TUI Tools:** Pre-integrated `musl`, `ncursesw`, `dialog`, `iw`, and `wpa_supplicant` so network setup and installation work immediately without prior downloads.
+- **`kespkg 2.9` Package Manager:** Fast 12-thread parallel package manager backed by Alpine Linux repositories (`main` + `community`) with dependency resolution, interactive TUI search, package pinning (`hold`/`unhold`), file integrity auditing, and `-y` automation flags.
+- **`kesinst` (`setup`) Step-by-Step Installer:** Guided 6-step TUI deployment wizard with `cfdisk` partitioning, auto/manual disk layouts (`ext4`, `xfs`, `btrfs`), swapfile creation, user/sudo setup, and automatic **GRUB2** installation for UEFI & BIOS.
+- **`kesnet` (`net`) Network Manager:** TUI utility for scanning and connecting to WPA2/Open Wi-Fi networks or configuring wired Ethernet (DHCP & Static IPv4/DNS).
+- **`kessvc` (`svc`) & `kesweb` (`web`):** Lightweight service supervisor and built-in web control panel + file manager on port `8080`.
+
+---
+
+## Quick Start & Installation Guide
+
+### 1. Booting the Live ISO
+- **Virtual Machine:** Attach `kestrellinux-2.9-x86_64.iso` as a CD/DVD drive (supports both UEFI and BIOS).
+- **USB Flash Drive:** Write the ISO image using Rufus, balenaEtcher, or `dd`:
+  ```bash
+  sudo dd if=kestrellinux-2.9-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync
+  ```
+
+### 2. Connecting to the Network
+- **Wired Ethernet:** Configured automatically via DHCP on boot.
+- **Wi-Fi / Static IP:** Run the offline network manager:
+  ```sh
+  net
+  ```
+
+### 3. Installing to Disk
+Launch the guided step-by-step TUI installer:
+```sh
+setup
+```
+Follow the 6 sequential stages:
+1. **Network:** Configure Wi-Fi or Ethernet if not already connected.
+2. **Identity:** Set the system hostname and local timezone.
+3. **Accounts:** Configure the `root` password and create a primary `sudo` user.
+4. **Disks:** Select the target drive (`/dev/sda`, `/dev/nvme0n1`, `/dev/vda`) and optionally partition manually with `cfdisk`.
+5. **Storage:** Choose automatic partitioning (`ext4`, `xfs`, `btrfs`) or assign existing partitions, and configure `/swapfile` size.
+6. **Services & Deploy:** Toggle autostart services (`kesweb`, `sshd`), review the deployment summary, and write KestrelLinux 2.9 to disk.
+
+---
+
+## Built-in Commands & Shortcuts
+
+| Command | Alias | Description |
+| :--- | :--- | :--- |
+| `kespkg` | `pkg` | Package manager (`update`, `search`, `ui`, `install`, `upgrade`, `remove`, `autoremove`, `stats`) |
+| `kesinst` | `setup` | Step-by-step TUI system installer & disk setup wizard |
+| `kesnet` | `net` | TUI Wi-Fi & Ethernet network manager |
+| `kessvc` | `svc` | Background service manager (`enable`, `disable`, `start`, `stop`, `status`) |
+| `keshw` | `hw` | Hardware, CPU, memory, storage & network diagnostics |
+| `kesweb` | `web` | Start/manage the built-in HTTP Control Panel & File Manager (`:8080`) |
+
+### `kespkg 2.9` Examples
+```sh
+pkg update                  # Sync main & community package databases
+pkg search htop             # Search available packages
+pkg ui                      # Interactive TUI package selector
+pkg install -y git curl     # Install packages with 12-thread parallel fetch
+pkg upgrade -y              # Upgrade all installed packages (skips held)
+pkg remove -y git           # Remove a package
+pkg autoremove -y           # Clean orphaned dependencies
+pkg stats                   # Show installed packages, disk usage & cache stats
+pkg hold <pkg>              # Pin a package version
+pkg check                   # Verify integrity of all installed files
 ```
 
-Clone the repository and run the build script:
+---
+
+## Building from Source
+
+On a Debian/Ubuntu build host with `build-essential`, `bc`, `bison`, `flex`, `libelf-dev`, `libssl-dev`, `cpio`, `xz-utils`, `grub-pc-bin`, `grub-efi-amd64-bin`, `xorriso`, and `mtools` installed:
+
 ```bash
 git clone https://github.com
 cd kestrellinux
@@ -27,20 +86,4 @@ chmod +x build.sh
 ./build.sh
 ```
 
-This generates the bootable ISO image `kestrellinux-2.6-x86_64.iso`.
-
-## Quick Start Commands
-
-```sh
-setup                       # Launch interactive disk & system installer (kesinstall)
-hw                          # Inspect hardware, battery & PCI drivers (keshw)
-web auth admin 12345        # Enable password protection (Basic Auth) for web panel
-web enable                  # Start web control panel & enable it at boot
-svc enable sshd             # Enable background service at boot (kessvc)
-svc list                    # Show status of all services
-update                      # Sync package indexes & lookup cache (kespkg update)
-search fastfetch            # Search available packages
-install htop git            # Install packages (8x parallel download)
-upgrade                     # Upgrade all installed packages
-myip                        # Show active IPv4 address
-```
+The resulting bootable image **`kestrellinux-2.9-x86_64.iso`** will be generated in the project root directory.

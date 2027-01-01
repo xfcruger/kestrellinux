@@ -2,7 +2,7 @@
 set -e
 
 DISTRO_NAME="kestrellinux"
-VERSION="2.8"
+VERSION="2.9"
 ARCH="x86_64"
 ISO_NAME="${DISTRO_NAME}-${VERSION}-${ARCH}.iso"
 
@@ -226,7 +226,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
 
-menuentry "KestrelLinux 2.8 (x86_64)" {
+menuentry "KestrelLinux 2.9 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

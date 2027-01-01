@@ -13,7 +13,7 @@ export TERMINFO=/etc/terminfo
 export NCURSES_NO_UTF8_ACS=1
 
 WPA_CONF="/etc/wpa_supplicant/wpa_supplicant.conf"
-FOOTER_TEXT="KestrelLinux 2.8  |  https://github.com"
+FOOTER_TEXT="KestrelLinux 2.9  |  https://github.com"
 UI="dialog --ascii-lines --colors"
 
 tui() {

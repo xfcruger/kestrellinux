@@ -154,6 +154,7 @@ chmod +x "${INITRAMFS_DIR}/init"
 chmod +x "${INITRAMFS_DIR}/etc/init.d/rcS"
 chmod +x "${INITRAMFS_DIR}/usr/bin/kespkg"
 chmod +x "${INITRAMFS_DIR}/usr/bin/kesinstall"
+chmod +x "${INITRAMFS_DIR}/usr/bin/kessvc"
 chmod +x "${INITRAMFS_DIR}/usr/share/udhcpc/default.script"
 ln -sf kespkg "${INITRAMFS_DIR}/usr/bin/pkg"
 

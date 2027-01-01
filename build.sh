@@ -55,6 +55,8 @@ else
     scripts/config --enable EXFAT_FS
     scripts/config --enable NTFS3_FS
     scripts/config --enable ISO9660_FS
+    scripts/config --enable XFS_FS
+    scripts/config --enable BTRFS_FS
     scripts/config --enable ACPI
 
     # --- 2. Диски, NVMe, SATA и USB-накопители ---
@@ -65,8 +67,6 @@ else
     scripts/config --enable SATA_AHCI
     scripts/config --enable VMWARE_PVSCSI
     scripts/config --enable USB_STORAGE
-    scripts/config --enable XFS_FS
-    scripts/config --enable BTRFS_FS
 
     # --- 3. Сжатая оперативная память (ZRAM) ---
     scripts/config --enable ZSMALLOC
@@ -90,7 +90,14 @@ else
     scripts/config --enable IWLWIFI
     scripts/config --enable IWLMVM
     scripts/config --enable ATH9K
+    scripts/config --enable ATH10K
+    scripts/config --enable ATH10K_PCI
     scripts/config --enable RTW88
+    scripts/config --enable RTW88_PCI
+    scripts/config --enable RTW88_8821CE
+    scripts/config --enable RTW88_8822CE
+    scripts/config --enable RTW89
+    scripts/config --enable RTW89_PCI
 
     # --- 6. Клавиатура, мышь, тачпады и звук ---
     scripts/config --enable HID_GENERIC
@@ -137,18 +144,43 @@ else
     cp -a "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}/"* "${INITRAMFS_DIR}/"
 fi
 
-echo "=== [4/6] Integrating musl libc ==="
-if [ ! -f "${CACHE_DIR}/musl.apk" ]; then
-    cd "${WORK_DIR}"
-    wget -q "${ALPINE_MIRROR}/APKINDEX.tar.gz"
-    tar -xzf APKINDEX.tar.gz
-    MUSL_VER=$(awk '$0 == "P:musl" { f=1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f=0 }' APKINDEX)
-    wget -q -O "${CACHE_DIR}/musl.apk" "${ALPINE_MIRROR}/musl-${MUSL_VER}.apk"
+echo "=== [4/6] Integrating musl libc, offline TUI & Wi-Fi stack ==="
+cd "${WORK_DIR}"
+if [ ! -f "${CACHE_DIR}/APKINDEX.main" ]; then
+    wget -q -O "${CACHE_DIR}/APKINDEX.tar.gz" "${ALPINE_MIRROR}/APKINDEX.tar.gz"
+    tar -xzf "${CACHE_DIR}/APKINDEX.tar.gz" -C "${WORK_DIR}"
+    mv "${WORK_DIR}/APKINDEX" "${CACHE_DIR}/APKINDEX.main"
 fi
-tar -xzf "${CACHE_DIR}/musl.apk" -C "${INITRAMFS_DIR}" 2>/dev/null || true
-rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN*
 
-echo "=== [5/6] Configuring rootfs, kespkg, and kesinstall ==="
+PREINSTALL_PKGS="musl ncurses-terminfo-base ncurses-libs dialog libnl3 iw libcrypto3 libssl3 dbus-libs pcsc-lite-libs wpa_supplicant"
+for P in $PREINSTALL_PKGS; do
+    P_VER=$(awk -v pkg="$P" '$0 == "P:"pkg { f=1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f=0 }' "${CACHE_DIR}/APKINDEX.main")
+    if [ -n "$P_VER" ]; then
+        APK_NAME="${P}-${P_VER}.apk"
+        if [ ! -s "${CACHE_DIR}/${APK_NAME}" ]; then
+            echo "-> Fetching ${APK_NAME}..."
+            wget -q -O "${CACHE_DIR}/${APK_NAME}" "${ALPINE_MIRROR}/${APK_NAME}"
+        fi
+        tar -xzf "${CACHE_DIR}/${APK_NAME}" -C "${INITRAMFS_DIR}" 2>/dev/null || true
+    fi
+done
+
+# Integrate Intel & Realtek Wi-Fi firmware for laptops
+for FW_PKG in linux-firmware-iwlwifi linux-firmware-rtw88 linux-firmware-rtl_nic; do
+    FW_VER=$(awk -v pkg="$FW_PKG" '$0 == "P:"pkg { f=1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f=0 }' "${CACHE_DIR}/APKINDEX.main")
+    if [ -n "$FW_VER" ]; then
+        FW_APK="${FW_PKG}-${FW_VER}.apk"
+        if [ ! -s "${CACHE_DIR}/${FW_APK}" ]; then
+            echo "-> Fetching ${FW_APK}..."
+            wget -q -O "${CACHE_DIR}/${FW_APK}" "${ALPINE_MIRROR}/${FW_APK}"
+        fi
+        tar -xzf "${CACHE_DIR}/${FW_APK}" -C "${INITRAMFS_DIR}" 2>/dev/null || true
+    fi
+done
+
+rm -f "${INITRAMFS_DIR}"/.PKGINFO "${INITRAMFS_DIR}"/.SIGN* "${INITRAMFS_DIR}"/.pre-install "${INITRAMFS_DIR}"/.post-install "${INITRAMFS_DIR}"/.trigger
+
+echo "=== [5/6] Configuring rootfs, kespkg, and kesinst ==="
 cp -r "${ROOT_DIR}/rootfs/"* "${INITRAMFS_DIR}/"
 chmod 1777 "${INITRAMFS_DIR}/tmp"
 chmod 600 "${INITRAMFS_DIR}/etc/shadow" 2>/dev/null || true

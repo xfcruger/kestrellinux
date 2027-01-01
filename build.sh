@@ -137,7 +137,7 @@ else
     scripts/config --enable VIRTIO_BLK
     scripts/config --enable VIRTIO_NET
 
-    # --- 8. Очистка лишнего для скорости и компактности ---
+    # --- 8. Очистка лишнего и совместимость с GCC 15 ---
     scripts/config --disable DEBUG_INFO
     scripts/config --disable KPROBES
     scripts/config --disable PROFILING
@@ -145,13 +145,15 @@ else
     scripts/config --disable NFS_FS
     scripts/config --disable CIFS
     scripts/config --disable WIRELESS_EXT
+    scripts/config --disable WERROR
 
     make olddefconfig
 
-    make -j$(nproc) CC="gcc -std=gnu11" bzImage
+    make -j$(nproc) CC="gcc -std=gnu11 -Wno-error=unterminated-string-initialization" bzImage
     cp arch/x86/boot/bzImage "${CACHE_DIR}/vmlinuz-${KERNEL_VER}"
     cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
 fi
+
 echo "=== [3/6] Building Static BusyBox ${BUSYBOX_VER} ==="
 if [ -d "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}" ]; then
     echo "-> Using cached BusyBox!"

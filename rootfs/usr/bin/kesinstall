@@ -20,7 +20,7 @@ read_secret() {
 }
 
 clear
-printf "\033[1mkesinstall\033[0m — KestrelLinux 2.3 System Installer\n"
+printf "\033[1mkesinstall\033[0m — KestrelLinux 2.4 System Installer\n"
 
 # --- STEP 1: Target Disk ---
 msg "[1/6] target disk"

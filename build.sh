@@ -45,7 +45,6 @@ else
 
     make x86_64_defconfig
 
-    # --- 1. Загрузка, UEFI и файловые системы ---
     scripts/config --enable BLK_DEV_INITRD
     scripts/config --enable EFI
     scripts/config --enable EFI_STUB
@@ -59,7 +58,6 @@ else
     scripts/config --enable BTRFS_FS
     scripts/config --enable ACPI
 
-    # --- 2. Диски, NVMe, SATA и USB-накопители ---
     scripts/config --enable BLK_DEV_NVME
     scripts/config --enable SCSI
     scripts/config --enable BLK_DEV_SD
@@ -68,19 +66,16 @@ else
     scripts/config --enable VMWARE_PVSCSI
     scripts/config --enable USB_STORAGE
 
-    # --- 3. Сжатая оперативная память (ZRAM) ---
     scripts/config --enable ZSMALLOC
     scripts/config --enable ZRAM
     scripts/config --enable CRYPTO_LZ4
     scripts/config --enable ZRAM_DEF_COMP_LZ4
 
-    # --- 4. Графика и вывод изображения (DRM / Framebuffer) ---
     scripts/config --enable DRM
     scripts/config --enable DRM_FBDEV_EMULATION
     scripts/config --enable DRM_SIMPLEDRM
     scripts/config --enable DRM_VMWGFX
 
-    # --- 5. Сеть (Все ноутбуки: Intel, Realtek, Atheros, MediaTek, Broadcom + USB-модемы) ---
     scripts/config --enable PCI
     scripts/config --enable NETDEVICES
     scripts/config --enable ETHERNET
@@ -123,7 +118,6 @@ else
     scripts/config --enable BRCMFMAC
     scripts/config --enable BRCMFMAC_PCIE
 
-    # --- 6. Клавиатура, мышь, тачпады и звук ---
     scripts/config --enable HID_GENERIC
     scripts/config --enable USB_HID
     scripts/config --enable I2C_HID
@@ -132,12 +126,10 @@ else
     scripts/config --enable SND
     scripts/config --enable SND_HDA_INTEL
 
-    # --- 7. Виртуализация (QEMU / KVM VirtIO) ---
     scripts/config --enable VIRTIO_PCI
     scripts/config --enable VIRTIO_BLK
     scripts/config --enable VIRTIO_NET
 
-    # --- 8. Очистка лишнего и совместимость с GCC 15 ---
     scripts/config --disable DEBUG_INFO
     scripts/config --disable KPROBES
     scripts/config --disable PROFILING
@@ -178,8 +170,9 @@ fi
 
 echo "=== [4/6] Integrating musl libc, offline TUI & Wi-Fi stack ==="
 cd "${WORK_DIR}"
-if [ ! -f "${CACHE_DIR}/APKINDEX.main" ]; then
-    wget -q -O "${CACHE_DIR}/APKINDEX.tar.gz" "${ALPINE_MIRROR}/APKINDEX.tar.gz"
+if [ ! -s "${CACHE_DIR}/APKINDEX.main" ]; then
+    rm -f "${CACHE_DIR}/APKINDEX.main" "${CACHE_DIR}/APKINDEX.tar.gz"
+    wget -q -T 20 -O "${CACHE_DIR}/APKINDEX.tar.gz" "${ALPINE_MIRROR}/APKINDEX.tar.gz"
     tar -xzf "${CACHE_DIR}/APKINDEX.tar.gz" -C "${WORK_DIR}"
     mv "${WORK_DIR}/APKINDEX" "${CACHE_DIR}/APKINDEX.main"
 fi
@@ -191,9 +184,9 @@ for P in $PREINSTALL_PKGS; do
         APK_NAME="${P}-${P_VER}.apk"
         if [ ! -s "${CACHE_DIR}/${APK_NAME}" ]; then
             echo "-> Fetching ${APK_NAME}..."
-            wget -q -O "${CACHE_DIR}/${APK_NAME}" "${ALPINE_MIRROR}/${APK_NAME}"
+            wget -q -T 20 -O "${CACHE_DIR}/${APK_NAME}" "${ALPINE_MIRROR}/${APK_NAME}" || rm -f "${CACHE_DIR}/${APK_NAME}"
         fi
-        tar -xzf "${CACHE_DIR}/${APK_NAME}" -C "${INITRAMFS_DIR}" 2>/dev/null || true
+        [ -s "${CACHE_DIR}/${APK_NAME}" ] && tar -xzf "${CACHE_DIR}/${APK_NAME}" -C "${INITRAMFS_DIR}" 2>/dev/null || true
     fi
 done
 
@@ -204,9 +197,9 @@ for FW_PKG in $ALL_FW; do
         FW_APK="${FW_PKG}-${FW_VER}.apk"
         if [ ! -s "${CACHE_DIR}/${FW_APK}" ]; then
             echo "-> Fetching ${FW_APK}..."
-            wget -q -O "${CACHE_DIR}/${FW_APK}" "${ALPINE_MIRROR}/${FW_APK}"
+            wget -q -T 20 -O "${CACHE_DIR}/${FW_APK}" "${ALPINE_MIRROR}/${FW_APK}" || rm -f "${CACHE_DIR}/${FW_APK}"
         fi
-        tar -xzf "${CACHE_DIR}/${FW_APK}" -C "${INITRAMFS_DIR}" 2>/dev/null || true
+        [ -s "${CACHE_DIR}/${FW_APK}" ] && tar -xzf "${CACHE_DIR}/${FW_APK}" -C "${INITRAMFS_DIR}" 2>/dev/null || true
     fi
 done
 

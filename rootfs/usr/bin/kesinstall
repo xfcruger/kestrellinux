@@ -23,29 +23,20 @@ clear
 printf "\033[1mkesinstall\033[0m — KestrelLinux 2.1 System Installer\n"
 
 # --- STEP 1: Target Disk ---
-msg "[1/7] target disk"
+msg "[1/6] target disk"
 fdisk -l 2>/dev/null | grep "^Disk /dev/" || printf "\033[2m  (no disks found)\033[0m\n"
 printf "enter target disk (e.g. /dev/sda or /dev/nvme0n1): "
 read -r DISK
 [ ! -b "$DISK" ] && { err "block device '$DISK' not found"; exit 1; }
 
-# --- STEP 2: Keyboard Layout ---
-msg "[2/7] keyboard layout"
-echo "  1) us (english us - default)"
-echo "  2) ru (russian + english, toggle with alt+shift / ctrl+shift)"
-printf "choose layout [1/2, default: 1]: "
-read -r KEYMAP_CHOICE
-KEYMAP_MODE="us"
-[ "$KEYMAP_CHOICE" = "2" ] || [ "$KEYMAP_CHOICE" = "ru" ] && KEYMAP_MODE="ru"
-
-# --- STEP 3: System Hostname ---
-msg "[3/7] hostname"
+# --- STEP 2: System Hostname ---
+msg "[2/6] hostname"
 printf "enter hostname [default: kestrellinux]: "
 read -r NEW_HOST
 [ -z "$NEW_HOST" ] && NEW_HOST="kestrellinux"
 
-# --- STEP 4: Users & Passwords ---
-msg "[4/7] users & passwords"
+# --- STEP 3: Users & Passwords ---
+msg "[3/6] users & passwords"
 ROOT_PASS=""
 printf "set password for 'root'? [y/N]: "
 read -r SET_PASS
@@ -87,8 +78,9 @@ fi
 
 printf "require login prompt on boot? [y/N]: "
 read -r REQ_LOGIN
-# --- STEP 5: Timezone ---
-msg "[5/7] timezone"
+
+# --- STEP 4: Timezone ---
+msg "[4/6] timezone"
 step "loading world timezone database (tzdata)..."
 [ -d /usr/share/zoneinfo/Europe ] || kespkg install tzdata >/dev/null 2>&1
 
@@ -161,9 +153,8 @@ while true; do
     fi
 done
 ok "selected timezone: $TZ_NAME"
-
-# --- STEP 6: Software & Swap ---
-msg "[6/7] software & swap"
+# --- STEP 5: Software & Swap ---
+msg "[5/6] software & swap"
 echo "  1) standard (fastfetch, curl, nano, htop, git - default)"
 echo "  2) developer (standard + gcc, make, musl-dev, python3)"
 echo "  3) minimal (base system + tzdata only)"
@@ -174,10 +165,9 @@ read -r EXTRA_PKGS
 printf "disk /swapfile size (e.g. 512M, 2G, 4G, or enter to skip): "
 read -r SWAP_SIZE
 
-# --- STEP 7: Summary ---
-msg "[7/7] summary"
+# --- STEP 6: Summary ---
+msg "[6/6] summary"
 printf "  disk      : %s (all data will be erased)\n" "$DISK"
-printf "  keymap    : %s\n" "$KEYMAP_MODE"
 printf "  hostname  : %s\n" "$NEW_HOST"
 printf "  root pass : %s\n" "$([ -n "$ROOT_PASS" ] && echo "configured" || echo "none")"
 printf "  user      : %s\n" "${NEW_USER:-none}"
@@ -188,6 +178,7 @@ echo ""
 printf "start installation? [y/N]: "
 read -r CONFIRM
 [ "$CONFIRM" != "y" ] && [ "$CONFIRM" != "Y" ] && { ok "installation cancelled"; exit 0; }
+
 umount -R /mnt/target 2>/dev/null || true
 
 PART_PREFIX="$DISK"
@@ -289,7 +280,7 @@ if [ "$REQ_LOGIN" = "y" ] || [ "$REQ_LOGIN" = "Y" ] || [ -n "$NEW_USER" ]; then
     sed -i 's|^tty1::respawn:-/bin/sh|tty1::respawn:/sbin/getty 38400 tty1|' /mnt/target/etc/inittab
 fi
 
-msg "[4/5] configuring accounts, keymap, and packages"
+msg "[4/5] configuring accounts and packages"
 mount --bind /dev /mnt/target/dev
 mount --bind /proc /mnt/target/proc
 mount --bind /sys /mnt/target/sys
@@ -299,15 +290,6 @@ cp /etc/resolv.conf /mnt/target/etc/resolv.conf
 
 if [ -n "$ROOT_PASS" ]; then
     echo "root:${ROOT_PASS}" | chroot /mnt/target /usr/sbin/chpasswd
-fi
-
-if [ "$KEYMAP_MODE" = "ru" ]; then
-    chroot /mnt/target /usr/bin/kespkg install kbd-bkeymaps font-terminus
-    RU_BMAP=$(find /mnt/target/usr/share/bkeymaps -name "ruwin_ct_sh-UTF-8.bmap.gz" -o -name "ru-ms.bmap.gz" | head -n 1)
-    [ -z "$RU_BMAP" ] && RU_BMAP=$(find /mnt/target/usr/share/bkeymaps -name "ru*.bmap.gz" | head -n 1)
-    [ -n "$RU_BMAP" ] && zcat "$RU_BMAP" > /mnt/target/etc/keymap.bmap
-    RUS_FONT=$(find /mnt/target/usr/share/consolefonts -name "ter-u16n.psf.gz" | head -n 1)
-    [ -n "$RUS_FONT" ] && cp "$RUS_FONT" /mnt/target/etc/consolefont.psf.gz
 fi
 
 PKGS_TO_INSTALL="tzdata"

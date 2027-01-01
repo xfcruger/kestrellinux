@@ -80,24 +80,48 @@ else
     scripts/config --enable DRM_SIMPLEDRM
     scripts/config --enable DRM_VMWGFX
 
-    # --- 5. Сеть (Ethernet и Wi-Fi для ноутбуков) ---
+    # --- 5. Сеть (Все ноутбуки: Intel, Realtek, Atheros, MediaTek, Broadcom + USB-модемы) ---
     scripts/config --enable PCI
+    scripts/config --enable NETDEVICES
+    scripts/config --enable ETHERNET
     scripts/config --enable E1000
     scripts/config --enable E1000E
+    scripts/config --enable IGB
     scripts/config --enable R8169
+    scripts/config --enable TIGON3
+    scripts/config --enable ATL1C
+    scripts/config --enable USB_NET_DRIVERS
+    scripts/config --enable USB_USBNET
+    scripts/config --enable USB_NET_CDCETHER
+    scripts/config --enable USB_NET_CDC_NCM
+    scripts/config --enable USB_NET_RNDIS_HOST
     scripts/config --enable CFG80211
     scripts/config --enable MAC80211
+    scripts/config --enable WLAN
     scripts/config --enable IWLWIFI
     scripts/config --enable IWLMVM
+    scripts/config --enable IWLDVM
     scripts/config --enable ATH9K
     scripts/config --enable ATH10K
     scripts/config --enable ATH10K_PCI
+    scripts/config --enable ATH11K
+    scripts/config --enable ATH11K_PCI
     scripts/config --enable RTW88
     scripts/config --enable RTW88_PCI
-    scripts/config --enable RTW88_8821CE
+    scripts/config --enable RTW88_8822BE
     scripts/config --enable RTW88_8822CE
+    scripts/config --enable RTW88_8723DE
+    scripts/config --enable RTW88_8821CE
     scripts/config --enable RTW89
     scripts/config --enable RTW89_PCI
+    scripts/config --enable RTW89_8852AE
+    scripts/config --enable RTW89_8852BE
+    scripts/config --enable RTW89_8852CE
+    scripts/config --enable RTL8XXXU
+    scripts/config --enable MT76_CORE
+    scripts/config --enable MT7921E
+    scripts/config --enable BRCMFMAC
+    scripts/config --enable BRCMFMAC_PCIE
 
     # --- 6. Клавиатура, мышь, тачпады и звук ---
     scripts/config --enable HID_GENERIC
@@ -113,15 +137,21 @@ else
     scripts/config --enable VIRTIO_BLK
     scripts/config --enable VIRTIO_NET
 
-    # --- 8. Оптимизация размера ядра ---
+    # --- 8. Очистка лишнего для скорости и компактности ---
     scripts/config --disable DEBUG_INFO
+    scripts/config --disable KPROBES
+    scripts/config --disable PROFILING
+    scripts/config --disable FTRACE
+    scripts/config --disable NFS_FS
+    scripts/config --disable CIFS
+    scripts/config --disable WIRELESS_EXT
+
     make olddefconfig
 
     make -j$(nproc) CC="gcc -std=gnu11" bzImage
     cp arch/x86/boot/bzImage "${CACHE_DIR}/vmlinuz-${KERNEL_VER}"
     cp "${CACHE_DIR}/vmlinuz-${KERNEL_VER}" "${ISO_DIR}/boot/vmlinuz"
 fi
-
 echo "=== [3/6] Building Static BusyBox ${BUSYBOX_VER} ==="
 if [ -d "${CACHE_DIR}/busybox-rootfs-${BUSYBOX_VER}" ]; then
     echo "-> Using cached BusyBox!"
@@ -165,8 +195,8 @@ for P in $PREINSTALL_PKGS; do
     fi
 done
 
-# Integrate Intel & Realtek Wi-Fi firmware for laptops
-for FW_PKG in linux-firmware-iwlwifi linux-firmware-rtw88 linux-firmware-rtl_nic; do
+ALL_FW="linux-firmware-iwlwifi linux-firmware-rtw88 linux-firmware-rtw89 linux-firmware-rtl_nic linux-firmware-ath10k linux-firmware-ath11k linux-firmware-mediatek linux-firmware-brcm"
+for FW_PKG in $ALL_FW; do
     FW_VER=$(awk -v pkg="$FW_PKG" '$0 == "P:"pkg { f=1; next } f && /^V:/ { print substr($0, 3); exit } /^$/ { f=0 }' "${CACHE_DIR}/APKINDEX.main")
     if [ -n "$FW_VER" ]; then
         FW_APK="${FW_PKG}-${FW_VER}.apk"

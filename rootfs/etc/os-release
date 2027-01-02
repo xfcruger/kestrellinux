@@ -1,5 +1,5 @@
 NAME="KestrelLinux"
-VERSION="2.9"
+VERSION="3.0"
 ID=kestrellinux
-PRETTY_NAME="KestrelLinux 2.9 (x86_64)"
+PRETTY_NAME="KestrelLinux 3.0 (x86_64)"
 HOME_URL="https://github.com/xfcruger/kestrellinux"

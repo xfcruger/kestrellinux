@@ -12,6 +12,10 @@ export TERMINFO=/etc/terminfo
 export NCURSES_NO_UTF8_ACS=1
 printf "\033%%G" 2>/dev/null || true
 
+# Fix musl library search paths to prevent Bus error / Segfault
+mkdir -p /etc /lib64 /usr/lib
+printf "/lib\n/usr/lib\n/usr/local/lib\n" > /etc/ld-musl-x86_64.path
+
 export DIALOGRC=/tmp/kesinst_dialogrc
 cat << 'EOF' > "$DIALOGRC"
 use_shadow = ON
@@ -47,7 +51,8 @@ NEW_HOST="kestrellinux"
 ROOT_PASS=""
 NEW_USER=""
 USER_PASS=""
-TZ_NAME="UTC"
+TZ_LABEL="UTC+0"
+TZ_POSIX="UTC0"
 SVC_WEB="OFF"
 SVC_SSH="OFF"
 SWAP_SIZE="2G"
@@ -61,38 +66,32 @@ step_network() {
 }
 
 step_identity() {
-    local H Q
+    local H SEL
     H=$(tui --title " System Identity :: Hostname " \
         --inputbox "\nEnter machine hostname:" 9 48 "$NEW_HOST" 3>&1 1>&2 2>&3) || return 0
     [ -n "$H" ] && NEW_HOST="$H"
 
-    Q=$(tui --title " System Identity :: Timezone " \
-        --inputbox "\nEnter city or region name (or UTC):" 9 52 "$TZ_NAME" 3>&1 1>&2 2>&3) || return 0
-    [ -z "$Q" ] && return 0
-    if [ "$Q" = "UTC" ] || [ "$Q" = "utc" ]; then
-        TZ_NAME="UTC"
-        return 0
-    fi
-    if [ ! -d /usr/share/zoneinfo/Europe ]; then
-        if ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1; then
-            kespkg install -y tzdata >/dev/null 2>&1 || true
-        else
-            tui --title " Offline " --msgbox "\nNo internet connection to fetch timezone list.\nConnect via '1.Network' first or use UTC." 8 54
-            return 0
-        fi
-    fi
-    local MATCHES=$(cd /usr/share/zoneinfo 2>/dev/null && find Africa America Antarctica Arctic Asia Atlantic Australia Europe Indian Pacific -type f 2>/dev/null | grep -i "$Q" | sort || true)
-    if [ -z "$MATCHES" ]; then
-        tui --title " Timezone " --msgbox "\nNo timezone found for '$Q'." 7 44
-        return 0
-    fi
-    set --
-    for m in $MATCHES; do
-        set -- "$@" "$m" "Zone"
-    done
-    local SEL
-    SEL=$(tui --title " Select Timezone " \
-        --menu "Choose your local timezone:" 15 54 8 "$@" 3>&1 1>&2 2>&3) && TZ_NAME="$SEL"
+    SEL=$(tui --title " System Identity :: Timezone " \
+        --menu "Select your UTC offset (instant, offline):" 18 58 10 \
+        "UTC-8"  "UTC-8  (Pacific Time)" \
+        "UTC-5"  "UTC-5  (Eastern Time)" \
+        "UTC+0"  "UTC+0  (London / UTC)" \
+        "UTC+1"  "UTC+1  (Berlin / Paris)" \
+        "UTC+2"  "UTC+2  (Kaliningrad / Kyiv)" \
+        "UTC+3"  "UTC+3  (Moscow / Minsk)" \
+        "UTC+5"  "UTC+5  (Yekaterinburg / Astana)" \
+        "UTC+7"  "UTC+7  (Novosibirsk / Krasnoyarsk)" \
+        "UTC+8"  "UTC+8  (Irkutsk / Beijing)" \
+        "UTC+9"  "UTC+9  (Yakutsk / Tokyo)" \
+        "UTC+10" "UTC+10 (Vladivostok)" 3>&1 1>&2 2>&3) || return 0
+
+    TZ_LABEL="$SEL"
+    # POSIX TZ reverses the sign (UTC+9 in standard notation is UTC-9 in POSIX)
+    case "$SEL" in
+        UTC+0)  TZ_POSIX="UTC0" ;;
+        UTC+*)  TZ_POSIX="UTC-${SEL#UTC+}" ;;
+        UTC-*)  TZ_POSIX="UTC+${SEL#UTC-}" ;;
+    esac
 }
 
 step_accounts() {
@@ -279,7 +278,7 @@ step_services() {
 }
 show_summary_box() {
     tui --title " Deployment Configuration " \
-        --msgbox "\n  Firmware Mode : $BOOT_MODE\n  Target Drive  : ${TARGET_DISK:-not selected}\n  Storage Mode  : $PART_MODE ($ROOT_FS)\n  Swapfile      : $SWAP_SIZE\n  Hostname      : $NEW_HOST\n  Timezone      : $TZ_NAME\n  Root Password : $([ -n "$ROOT_PASS" ] && echo "configured" || echo "none")\n  Sudo User     : ${NEW_USER:-disabled}\n  Autostart     : web=$SVC_WEB | sshd=$SVC_SSH" 15 54
+        --msgbox "\n  Firmware Mode : $BOOT_MODE\n  Target Drive  : ${TARGET_DISK:-not selected}\n  Storage Mode  : $PART_MODE ($ROOT_FS)\n  Swapfile      : $SWAP_SIZE\n  Hostname      : $NEW_HOST\n  Timezone      : $TZ_LABEL ($TZ_POSIX)\n  Root Password : $([ -n "$ROOT_PASS" ] && echo "configured" || echo "none")\n  Sudo User     : ${NEW_USER:-disabled}\n  Autostart     : web=$SVC_WEB | sshd=$SVC_SSH" 15 54
 }
 
 install_deploy_deps() {
@@ -292,12 +291,14 @@ install_deploy_deps() {
     if [ "$BOOT_MODE" = "UEFI" ]; then
         command -v mkfs.vfat >/dev/null 2>&1 || NEED="$NEED dosfstools"
         [ -d /usr/lib/grub/x86_64-efi ] || NEED="$NEED grub-efi"
-        command -v efibootmgr >/dev/null 2>&1 || NEED="$NEED efibootmgr"
     else
         [ -d /usr/lib/grub/i386-pc ] || NEED="$NEED grub-bios"
     fi
 
-    [ -n "$NEED" ] && kespkg install -y $NEED >>/tmp/deploy_err.log 2>&1
+    if [ -n "$NEED" ]; then
+        kespkg install -y $NEED >>/tmp/deploy_err.log 2>&1
+        printf "/lib\n/usr/lib\n/usr/local/lib\n" > /etc/ld-musl-x86_64.path
+    fi
 }
 
 copy_boot_kernel() {
@@ -374,7 +375,7 @@ step_deploy() {
     fi
 
     tui --title " Ready to Deploy " \
-        --yesno "\nDeployment Plan:\n\n${PLAN}\n  - Hostname: ${NEW_HOST} | Timezone: ${TZ_NAME}\n  - User: ${NEW_USER:-root only} | Swap: ${SWAP_SIZE}\n\n\Z1WARNING: Target partitions will be overwritten!\Zn\n\nStart deployment now?" 15 64 || return 0
+        --yesno "\nDeployment Plan:\n\n${PLAN}\n  - Hostname: ${NEW_HOST} | Timezone: ${TZ_LABEL}\n  - User: ${NEW_USER:-root only} | Swap: ${SWAP_SIZE}\n\n\Z1WARNING: Target partitions will be overwritten!\Zn\n\nStart deployment now?" 15 64 || return 0
 
     rm -f /tmp/deploy_err.log /tmp/deploy_fail.flag
     (
@@ -437,17 +438,18 @@ step_deploy() {
         mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home >/dev/null 2>&1
         chmod 1777 /mnt/target/tmp >/dev/null 2>&1
 
-        for dir in bin sbin etc lib root usr var; do
+        for dir in bin sbin etc root usr var; do
             [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/ >/dev/null 2>&1
         done
-        mkdir -p /mnt/target/usr/lib /mnt/target/lib64 >/dev/null 2>&1
-        ln -sf /lib/libc.musl-x86_64.so.1 /mnt/target/lib/ld-musl-x86_64.so.1 >/dev/null 2>&1
-        ln -sf /lib/ld-musl-x86_64.so.1 /mnt/target/lib64/ld-linux-x86-64.so.2 >/dev/null 2>&1
+        mkdir -p /mnt/target/lib /mnt/target/lib64 /mnt/target/usr/lib >/dev/null 2>&1
+        cp -a /lib/* /mnt/target/lib/ >/dev/null 2>&1
+        printf "/lib\n/usr/lib\n/usr/local/lib\n" > /mnt/target/etc/ld-musl-x86_64.path
         rm -f /mnt/target/usr/bin/kesinst >/dev/null 2>&1
 
         if ! copy_boot_kernel; then
             echo "Could not find /boot/vmlinuz on any USB, CD or ISO media!" > /tmp/deploy_fail.flag
         fi
+
         if [ ! -f /tmp/deploy_fail.flag ]; then
             echo "60"
             echo "XXX"
@@ -472,10 +474,9 @@ step_deploy() {
                 fi
             fi
 
-            echo "$TZ_NAME" > /mnt/target/etc/timezone
-            [ -f "/usr/share/zoneinfo/$TZ_NAME" ] && cp -f "/usr/share/zoneinfo/$TZ_NAME" /mnt/target/etc/localtime >/dev/null 2>&1
+            echo "$TZ_POSIX" > /mnt/target/etc/TZ
             sed -i '/^export TZ=/d' /mnt/target/etc/profile >/dev/null 2>&1 || true
-            echo "export TZ=\"$TZ_NAME\"" >> /mnt/target/etc/profile
+            echo "export TZ=\"$TZ_POSIX\"" >> /mnt/target/etc/profile
 
             if [ -n "$NEW_USER" ] || [ -n "$ROOT_PASS" ]; then
                 sed -i 's|^tty1::respawn:-/bin/sh|tty1::respawn:/sbin/getty 38400 tty1|' /mnt/target/etc/inittab
@@ -494,12 +495,12 @@ step_deploy() {
             echo "Installing core system components..."
             echo "XXX"
 
-            PKGS="tzdata"
+            PKGS=""
             [ -n "$NEW_USER" ] && PKGS="$PKGS sudo"
             [ "$ROOT_FS" = "xfs" ] && PKGS="$PKGS xfsprogs"
             [ "$SVC_SSH" = "ON" ] && PKGS="$PKGS openssh-server openssh-keygen"
 
-            chroot /mnt/target /usr/bin/kespkg install -y $PKGS >>/tmp/deploy_err.log 2>&1 || true
+            [ -n "$PKGS" ] && chroot /mnt/target /usr/bin/kespkg install -y $PKGS >>/tmp/deploy_err.log 2>&1 || true
 
             if [ -n "$NEW_USER" ]; then
                 chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER" >/dev/null 2>&1 || true
@@ -530,11 +531,11 @@ GRUB_DISABLE_OS_PROBER=true
 EOF
 
             if [ "$BOOT_MODE" = "UEFI" ]; then
-                if ! grub-install --target=x86_64-efi --efi-directory=/mnt/target/boot/efi --boot-directory=/mnt/target/boot --removable --no-nvram >>/tmp/deploy_err.log 2>&1; then
+                if ! grub-install --target=x86_64-efi --directory=/usr/lib/grub/x86_64-efi --efi-directory=/mnt/target/boot/efi --boot-directory=/mnt/target/boot --removable --no-nvram >>/tmp/deploy_err.log 2>&1; then
                     echo "GRUB UEFI installation failed!" > /tmp/deploy_fail.flag
                 fi
             else
-                if ! grub-install --target=i386-pc --boot-directory=/mnt/target/boot "$TARGET_DISK" >>/tmp/deploy_err.log 2>&1; then
+                if ! grub-install --target=i386-pc --directory=/usr/lib/grub/i386-pc --boot-directory=/mnt/target/boot "$TARGET_DISK" >>/tmp/deploy_err.log 2>&1; then
                     echo "GRUB BIOS installation failed!" > /tmp/deploy_fail.flag
                 fi
             fi
@@ -593,7 +594,7 @@ while true; do
         --cancel-label "Quit" \
         --menu "Firmware: ${BOOT_MODE} | Configure sections and select Deploy:" 18 74 8 \
         "1.Network"  "Configure Wi-Fi or Ethernet (kesnet)" \
-        "2.Identity" "Hostname [${NEW_HOST}] & Timezone [${TZ_NAME}]" \
+        "2.Identity" "Hostname [${NEW_HOST}] & Timezone [${TZ_LABEL}]" \
         "3.Accounts" "Root password & sudo user [${NEW_USER:-none}]" \
         "4.Disks"    "Select drive [${TARGET_DISK:-none}] & partition (cfdisk)" \
         "5.Storage"  "Layout [${PART_MODE}/${ROOT_FS}], format & swap [${SWAP_SIZE}]" \

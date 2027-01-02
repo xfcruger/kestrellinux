@@ -12,7 +12,6 @@ export TERMINFO=/etc/terminfo
 export NCURSES_NO_UTF8_ACS=1
 printf "\033%%G" 2>/dev/null || true
 
-# Configure dialog to use '*' in checklists
 export DIALOGRC=/tmp/kesinst_dialogrc
 cat << 'EOF' > "$DIALOGRC"
 use_shadow = ON
@@ -284,6 +283,7 @@ step_services() {
     echo "$SV" | grep -q "sshd" && SVC_SSH="ON" || SVC_SSH="OFF"
     return 0
 }
+
 step_deploy() {
     local PLAN=""
     if [ "$PART_MODE" = "auto" ]; then
@@ -296,6 +296,7 @@ step_deploy() {
     tui --title " Ready to Deploy KestrelLinux 2.9 " \
         --yesno "\nDeployment Summary:\n\n${PLAN}\n  - Hostname : ${NEW_HOST} | Timezone : ${TZ_NAME}\n  - User     : ${NEW_USER:-root only} | Swap : ${SWAP_SIZE}\n  - Services : web=${SVC_WEB} | sshd=${SVC_SSH}\n\n\Z1WARNING: Target partitions will be overwritten!\Zn\n\nStart installation now?" 16 64 || return 1
 
+    rm -f /tmp/deploy_err.log
     (
         echo "5"
         echo "XXX"
@@ -311,21 +312,21 @@ step_deploy() {
             if [ "$BOOT_MODE" = "UEFI" ]; then
                 EFI_PART="${PART_PREFIX}1"
                 ROOT_PART="${PART_PREFIX}2"
-                printf 'label: gpt\nsize=256M, type=U\ntype=L\n' | sfdisk --force "$TARGET_DISK" >/dev/null 2>&1
+                printf 'label: gpt\nsize=256M, type=U\ntype=L\n' | sfdisk --force "$TARGET_DISK" >/tmp/deploy_err.log 2>&1
                 blockdev --rereadpt "$TARGET_DISK" >/dev/null 2>&1 || true
                 mdev -s >/dev/null 2>&1; sleep 1
-                mkfs.vfat -F 32 -n EFI "$EFI_PART" >/dev/null 2>&1
+                mkfs.vfat -F 32 -n EFI "$EFI_PART" >>/tmp/deploy_err.log 2>&1
             else
                 ROOT_PART="${PART_PREFIX}1"
-                printf 'label: dos\ntype=83, bootable\n' | sfdisk --force "$TARGET_DISK" >/dev/null 2>&1
+                printf 'label: dos\ntype=83, bootable\n' | sfdisk --force "$TARGET_DISK" >/tmp/deploy_err.log 2>&1
                 blockdev --rereadpt "$TARGET_DISK" >/dev/null 2>&1 || true
                 mdev -s >/dev/null 2>&1; sleep 1
             fi
 
             case "$ROOT_FS" in
-                xfs)   command -v mkfs.xfs >/dev/null 2>&1 || kespkg install -y xfsprogs >/dev/null 2>&1; mkfs.xfs -f -q -L KESTREL_ROOT "$ROOT_PART" >/dev/null 2>&1 ;;
-                btrfs) command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install -y btrfs-progs >/dev/null 2>&1; mkfs.btrfs -f -q -L KESTREL_ROOT "$ROOT_PART" >/dev/null 2>&1 ;;
-                *)     mkfs.ext4 -F -q -L KESTREL_ROOT "$ROOT_PART" >/dev/null 2>&1 ;;
+                xfs)   command -v mkfs.xfs >/dev/null 2>&1 || kespkg install -y xfsprogs >/dev/null 2>&1; mkfs.xfs -f -q -L KESTREL_ROOT "$ROOT_PART" >>/tmp/deploy_err.log 2>&1 ;;
+                btrfs) command -v mkfs.btrfs >/dev/null 2>&1 || kespkg install -y btrfs-progs >/dev/null 2>&1; mkfs.btrfs -f -q -L KESTREL_ROOT "$ROOT_PART" >>/tmp/deploy_err.log 2>&1 ;;
+                *)     mkfs.ext4 -F -q -L KESTREL_ROOT "$ROOT_PART" >>/tmp/deploy_err.log 2>&1 ;;
             esac
         fi
 
@@ -336,10 +337,10 @@ step_deploy() {
 
         ROOT_UUID=$(blkid "$ROOT_PART" 2>/dev/null | sed -n 's/.*UUID="\([^"]*\)".*/\1/p')
         mkdir -p /mnt/target >/dev/null 2>&1
-        mount "$ROOT_PART" /mnt/target >/dev/null 2>&1
+        mount "$ROOT_PART" /mnt/target >>/tmp/deploy_err.log 2>&1
         if [ "$BOOT_MODE" = "UEFI" ] && [ -n "$EFI_PART" ]; then
             mkdir -p /mnt/target/boot/efi >/dev/null 2>&1
-            mount "$EFI_PART" /mnt/target/boot/efi >/dev/null 2>&1
+            mount "$EFI_PART" /mnt/target/boot/efi >>/tmp/deploy_err.log 2>&1
         fi
 
         echo "35"
@@ -356,8 +357,8 @@ step_deploy() {
         rm -f /mnt/target/usr/bin/kesinst >/dev/null 2>&1
 
         mkdir -p /mnt/media >/dev/null 2>&1
-        for dev in /dev/sr0 /dev/cdrom /dev/sdb1 /dev/sdc1 /dev/sdb /dev/sdc; do
-            if [ -b "$dev" ] && [ "$dev" != "$TARGET_DISK" ] && [ "$dev" != "$ROOT_PART" ]; then
+        for dev in /dev/sr0 /dev/cdrom /dev/sda1 /dev/sdb1 /dev/sdc1 /dev/sdd1 /dev/sda /dev/sdb /dev/sdc; do
+            if [ -b "$dev" ] && [ "$dev" != "$TARGET_DISK" ] && [ "$dev" != "$ROOT_PART" ] && [ "$dev" != "$EFI_PART" ]; then
                 if mount -o ro "$dev" /mnt/media >/dev/null 2>&1; then
                     if [ -f /mnt/media/boot/vmlinuz ]; then
                         cp /mnt/media/boot/vmlinuz /mnt/target/boot/vmlinuz-6.8 >/dev/null 2>&1
@@ -453,11 +454,13 @@ GRUB_DISABLE_OS_PROBER=true
 EOF
 
         if [ "$BOOT_MODE" = "UEFI" ]; then
-            chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram >/dev/null 2>&1
+            chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram >>/tmp/deploy_err.log 2>&1
         else
-            chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot "$TARGET_DISK" >/dev/null 2>&1
+            chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot "$TARGET_DISK" >>/tmp/deploy_err.log 2>&1
         fi
-        chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1
+        chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg >>/tmp/deploy_err.log 2>&1
+
+        [ ! -f /mnt/target/boot/vmlinuz-6.8 ] && echo "ERROR: Kernel vmlinuz-6.8 was not copied from installation media!" > /tmp/deploy_fail.flag
 
         [ "$BOOT_MODE" = "UEFI" ] && [ -n "$EFI_PART" ] && umount /mnt/target/boot/efi >/dev/null 2>&1 || true
         umount /mnt/target/dev /mnt/target/proc /mnt/target/sys /mnt/target >/dev/null 2>&1 || true
@@ -471,6 +474,13 @@ EOF
         sleep 1
     ) | tui --title " Deploying KestrelLinux 2.9 " --gauge "Initializing..." 8 64 0
 
+    if [ -f /tmp/deploy_fail.flag ]; then
+        rm -f /tmp/deploy_fail.flag "$DIALOGRC"
+        tui --title " Deployment Failed " \
+            --msgbox "\n\Z1Installation failed: could not find boot media (/boot/vmlinuz) on USB/CD!\Zn\n\nLog:\n$(tail -n 6 /tmp/deploy_err.log 2>/dev/null)" 14 68
+        return 1
+    fi
+
     rm -f "$DIALOGRC"
     tui --title " Complete " \
         --yesno "\nKestrelLinux 2.9 is ready!\n\nRemove installation media and reboot now?" 9 52 && reboot -f
@@ -478,7 +488,6 @@ EOF
 
 ensure_deps
 
-# Sequential wizard flow: Step 1 -> Step 2 -> Step 3 -> Step 4 -> Step 5 -> Step 6 -> Deploy
 while true; do
     step_network
     step_identity || break

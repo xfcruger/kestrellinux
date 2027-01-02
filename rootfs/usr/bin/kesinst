@@ -12,7 +12,6 @@ export TERMINFO=/etc/terminfo
 export NCURSES_NO_UTF8_ACS=1
 printf "\033%%G" 2>/dev/null || true
 
-# Fix musl library search paths to prevent Bus error / Segfault
 mkdir -p /etc /lib64 /usr/lib
 printf "/lib\n/usr/lib\n/usr/local/lib\n" > /etc/ld-musl-x86_64.path
 
@@ -51,12 +50,11 @@ NEW_HOST="kestrellinux"
 ROOT_PASS=""
 NEW_USER=""
 USER_PASS=""
-TZ_LABEL="UTC+0"
+TZ_LABEL="UTC+00:00"
 TZ_POSIX="UTC0"
 SVC_WEB="OFF"
 SVC_SSH="OFF"
 SWAP_SIZE="2G"
-
 step_network() {
     if command -v kesnet >/dev/null 2>&1; then
         kesnet
@@ -71,29 +69,61 @@ step_identity() {
         --inputbox "\nEnter machine hostname:" 9 48 "$NEW_HOST" 3>&1 1>&2 2>&3) || return 0
     [ -n "$H" ] && NEW_HOST="$H"
 
-    SEL=$(tui --title " System Identity :: Timezone " \
-        --menu "Select your UTC offset (instant, offline):" 18 58 10 \
-        "UTC-8"  "UTC-8  (Pacific Time)" \
-        "UTC-5"  "UTC-5  (Eastern Time)" \
-        "UTC+0"  "UTC+0  (London / UTC)" \
-        "UTC+1"  "UTC+1  (Berlin / Paris)" \
-        "UTC+2"  "UTC+2  (Kaliningrad / Kyiv)" \
-        "UTC+3"  "UTC+3  (Moscow / Minsk)" \
-        "UTC+5"  "UTC+5  (Yekaterinburg / Astana)" \
-        "UTC+7"  "UTC+7  (Novosibirsk / Krasnoyarsk)" \
-        "UTC+8"  "UTC+8  (Irkutsk / Beijing)" \
-        "UTC+9"  "UTC+9  (Yakutsk / Tokyo)" \
-        "UTC+10" "UTC+10 (Vladivostok)" 3>&1 1>&2 2>&3) || return 0
+    SEL=$(tui --title " System Identity :: Timezone (All 39 UTC Offsets) " \
+        --menu "Select your UTC offset:" 22 72 14 \
+        "UTC-12:00" "Baker Island, Howland Island" \
+        "UTC-11:00" "American Samoa, Niue" \
+        "UTC-10:00" "Hawaii, Cook Islands, Tahiti" \
+        "UTC-09:30" "Marquesas Islands" \
+        "UTC-09:00" "Alaska, Gambier Islands" \
+        "UTC-08:00" "Los Angeles, Vancouver, Tijuana" \
+        "UTC-07:00" "Denver, Calgary, Phoenix" \
+        "UTC-06:00" "Chicago, Mexico City, Costa Rica" \
+        "UTC-05:00" "New York, Toronto, Lima, Bogota" \
+        "UTC-04:00" "Santiago, Caracas, La Paz, Halifax" \
+        "UTC-03:30" "Newfoundland (St. John's)" \
+        "UTC-03:00" "Sao Paulo, Buenos Aires, Montevideo" \
+        "UTC-02:00" "South Georgia, Fernando de Noronha" \
+        "UTC-01:00" "Azores, Cape Verde" \
+        "UTC+00:00" "London, Dublin, Lisbon, Reykjavik, UTC" \
+        "UTC+01:00" "Berlin, Paris, Rome, Madrid, Warsaw" \
+        "UTC+02:00" "Kaliningrad, Kyiv, Helsinki, Cairo, Athens" \
+        "UTC+03:00" "Moscow, St. Petersburg, Minsk, Istanbul, Riyadh" \
+        "UTC+03:30" "Tehran (Iran)" \
+        "UTC+04:00" "Samara, Dubai, Baku, Yerevan, Tbilisi" \
+        "UTC+04:30" "Kabul (Afghanistan)" \
+        "UTC+05:00" "Yekaterinburg, Astana, Tashkent, Karachi" \
+        "UTC+05:30" "New Delhi, Mumbai, Colombo" \
+        "UTC+05:45" "Kathmandu (Nepal)" \
+        "UTC+06:00" "Omsk, Bishkek, Dhaka, Thimphu" \
+        "UTC+06:30" "Yangon (Myanmar), Cocos Islands" \
+        "UTC+07:00" "Novosibirsk, Krasnoyarsk, Bangkok, Jakarta" \
+        "UTC+08:00" "Irkutsk, Beijing, Hong Kong, Singapore, Perth" \
+        "UTC+08:45" "Eucla (Western Australia)" \
+        "UTC+09:00" "Yakutsk, Chita, Tokyo, Seoul" \
+        "UTC+09:30" "Adelaide, Darwin (Central Australia)" \
+        "UTC+10:00" "Vladivostok, Khabarovsk, Sydney, Melbourne" \
+        "UTC+10:30" "Lord Howe Island" \
+        "UTC+11:00" "Magadan, Sakhalin, Noumea, Solomon Islands" \
+        "UTC+12:00" "Kamchatka, Anadyr, Auckland, Fiji" \
+        "UTC+12:45" "Chatham Islands (Standard)" \
+        "UTC+13:00" "Tonga, Samoa, Tokelau, Phoenix Islands" \
+        "UTC+13:45" "Chatham Islands (Daylight)" \
+        "UTC+14:00" "Line Islands (Kiritimati)" 3>&1 1>&2 2>&3) || return 0
 
     TZ_LABEL="$SEL"
-    # POSIX TZ reverses the sign (UTC+9 in standard notation is UTC-9 in POSIX)
-    case "$SEL" in
-        UTC+0)  TZ_POSIX="UTC0" ;;
-        UTC+*)  TZ_POSIX="UTC-${SEL#UTC+}" ;;
-        UTC-*)  TZ_POSIX="UTC+${SEL#UTC-}" ;;
-    esac
+    TZ_POSIX=$(echo "$SEL" | awk '{
+        s = substr($0, 4, 1);
+        rest = substr($0, 5);
+        split(rest, hm, ":");
+        h = hm[1] + 0;
+        m = hm[2] + 0;
+        if (h == 0 && m == 0) { print "UTC0"; exit; }
+        inv = (s == "+") ? "-" : "+";
+        if (m == 0) printf "UTC%s%d\n", inv, h;
+        else printf "UTC%s%d:%02d\n", inv, h, m;
+    }')
 }
-
 step_accounts() {
     local P1 P2 U UP1 UP2
     P1=$(tui --title " Accounts :: Root Password " \
@@ -130,6 +160,7 @@ step_accounts() {
         tui --title " Error " --msgbox "\n\Z1User password cannot be empty and must match.\Zn" 7 50
     fi
 }
+
 get_part_info() {
     local DEV="$1"
     local BNAME=$(basename "$DEV")
@@ -162,19 +193,25 @@ select_target_disk() {
 
 step_disks() {
     select_target_disk || return 0
-    if ! command -v cfdisk >/dev/null 2>&1; then
-        tui --title " Partition Editor " --infobox "\nInstalling cfdisk..." 5 36
-        kespkg install -y cfdisk >/dev/null 2>&1 || true
-    fi
-    if tui --title " Partition Editor " \
-        --yesno "\nSelected drive: \Z4$TARGET_DISK\Zn\n\nLaunch interactive partition editor (cfdisk) now?" 9 54; then
-        clear
-        NCURSES_NO_UTF8_ACS=1 cfdisk "$TARGET_DISK"
-        blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
-        mdev -s >/dev/null 2>&1
-    fi
-}
+    local TOOL
+    TOOL=$(tui --title " Partition Editor ($TARGET_DISK) " \
+        --menu "Choose partition tool:" 12 56 3 \
+        "cfdisk" "Visual TUI partition editor" \
+        "fdisk"  "Classic CLI partition editor" \
+        "skip"   "Skip (use auto-partitioning)" 3>&1 1>&2 2>&3) || return 0
 
+    [ "$TOOL" = "skip" ] && return 0
+
+    if ! command -v "$TOOL" >/dev/null 2>&1; then
+        tui --title " Error " --msgbox "\n\Z1$TOOL is not installed in this ISO.\Zn\nUse 'skip' and choose 'auto' in Storage." 8 52
+        return 0
+    fi
+
+    clear
+    NCURSES_NO_UTF8_ACS=1 "$TOOL" "$TARGET_DISK"
+    blockdev --rereadpt "$TARGET_DISK" 2>/dev/null || true
+    mdev -s >/dev/null 2>&1
+}
 step_storage() {
     local MODE
     MODE=$(tui --title " Storage & Filesystems " \
@@ -266,7 +303,6 @@ step_storage() {
             ;;
     esac
 }
-
 step_services() {
     local SV
     SV=$(tui --title " Autostart Services " \
@@ -276,6 +312,7 @@ step_services() {
     echo "$SV" | grep -q "kesweb" && SVC_WEB="ON" || SVC_WEB="OFF"
     echo "$SV" | grep -q "sshd" && SVC_SSH="ON" || SVC_SSH="OFF"
 }
+
 show_summary_box() {
     tui --title " Deployment Configuration " \
         --msgbox "\n  Firmware Mode : $BOOT_MODE\n  Target Drive  : ${TARGET_DISK:-not selected}\n  Storage Mode  : $PART_MODE ($ROOT_FS)\n  Swapfile      : $SWAP_SIZE\n  Hostname      : $NEW_HOST\n  Timezone      : $TZ_LABEL ($TZ_POSIX)\n  Root Password : $([ -n "$ROOT_PASS" ] && echo "configured" || echo "none")\n  Sudo User     : ${NEW_USER:-disabled}\n  Autostart     : web=$SVC_WEB | sshd=$SVC_SSH" 15 54
@@ -596,7 +633,7 @@ while true; do
         "1.Network"  "Configure Wi-Fi or Ethernet (kesnet)" \
         "2.Identity" "Hostname [${NEW_HOST}] & Timezone [${TZ_LABEL}]" \
         "3.Accounts" "Root password & sudo user [${NEW_USER:-none}]" \
-        "4.Disks"    "Select drive [${TARGET_DISK:-none}] & partition (cfdisk)" \
+        "4.Disks"    "Select drive [${TARGET_DISK:-none}] & partition (cfdisk/fdisk)" \
         "5.Storage"  "Layout [${PART_MODE}/${ROOT_FS}], format & swap [${SWAP_SIZE}]" \
         "6.Services" "Autostart services [web:${SVC_WEB} sshd:${SVC_SSH}]" \
         "7.Deploy"   "Install tools & write KestrelLinux 3.0 to disk" \

@@ -18,7 +18,7 @@ use_shadow = ON
 use_colors = ON
 EOF
 
-FOOTER_TEXT="KestrelLinux 2.9  |  https://github.com"
+FOOTER_TEXT="KestrelLinux 2.9  |  https://github.com/xfcruger/kestrellinux.git"
 UI="dialog --ascii-lines --colors"
 
 tui() {

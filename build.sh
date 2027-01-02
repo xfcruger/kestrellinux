@@ -2,7 +2,7 @@
 set -e
 
 DISTRO_NAME="kestrellinux"
-VERSION="2.9"
+VERSION="3.0"
 ARCH="x86_64"
 ISO_NAME="${DISTRO_NAME}-${VERSION}-${ARCH}.iso"
 
@@ -55,7 +55,6 @@ else
     scripts/config --enable NTFS3_FS
     scripts/config --enable ISO9660_FS
     scripts/config --enable XFS_FS
-    scripts/config --enable BTRFS_FS
     scripts/config --enable ACPI
 
     scripts/config --enable BLK_DEV_NVME
@@ -226,7 +225,7 @@ cat << 'GRUB_EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=3
 set default=0
 
-menuentry "KestrelLinux 2.9 (x86_64)" {
+menuentry "KestrelLinux 3.0 (x86_64)" {
     linux /boot/vmlinuz quiet loglevel=3 console=tty1
     initrd /boot/initrd.img
 }

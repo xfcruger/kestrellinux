@@ -18,7 +18,7 @@ use_shadow = ON
 use_colors = ON
 EOF
 
-FOOTER_TEXT="KestrelLinux 2.9  |  https://github.com/xfcruger/kestrellinux.git"
+FOOTER_TEXT="KestrelLinux 3.0  |  https://github.com"
 UI="dialog --ascii-lines --colors"
 
 tui() {
@@ -156,7 +156,7 @@ select_target_disk() {
     [ $# -eq 0 ] && { tui --title " Error " --msgbox "\n\Z1No storage drives detected!\Zn" 7 40; return 1; }
     local SEL
     SEL=$(tui --title " Storage :: Select Drive ($BOOT_MODE) " \
-        --menu "Choose target drive for KestrelLinux 2.9:" 14 60 6 "$@" 3>&1 1>&2 2>&3) || return 1
+        --menu "Choose target drive for KestrelLinux 3.0:" 14 60 6 "$@" 3>&1 1>&2 2>&3) || return 1
     TARGET_DISK="$SEL"
     return 0
 }
@@ -301,7 +301,6 @@ install_deploy_deps() {
 }
 
 copy_boot_kernel() {
-    # 1. Check already mounted paths first
     for mdir in /media /mnt /run/media /cdrom; do
         if [ -f "${mdir}/boot/vmlinuz" ]; then
             cp "${mdir}/boot/vmlinuz" /mnt/target/boot/vmlinuz-6.8 >/dev/null 2>&1
@@ -310,7 +309,6 @@ copy_boot_kernel() {
         fi
     done
 
-    # 2. Scan all block devices & partitions (USB, CD/DVD, Rufus, Ventoy, NVMe, SD)
     mkdir -p /mnt/media >/dev/null 2>&1
     for blk in /sys/class/block/*; do
         [ -e "$blk" ] || continue
@@ -332,7 +330,6 @@ copy_boot_kernel() {
                 rmdir /mnt/media >/dev/null 2>&1 || true
                 return 0
             fi
-            # Check if Ventoy / multi-ISO USB has kestrellinux*.iso inside
             for iso in /mnt/media/kestrellinux*.iso /mnt/media/*/kestrellinux*.iso; do
                 if [ -f "$iso" ]; then
                     mkdir -p /mnt/iso >/dev/null 2>&1
@@ -434,7 +431,7 @@ step_deploy() {
 
         echo "45"
         echo "XXX"
-        echo "Transferring KestrelLinux 2.9 system image..."
+        echo "Transferring KestrelLinux 3.0 system image..."
         echo "XXX"
 
         mkdir -p /mnt/target/boot/grub /mnt/target/proc /mnt/target/sys /mnt/target/dev /mnt/target/tmp /mnt/target/run /mnt/target/mnt /mnt/target/home >/dev/null 2>&1
@@ -443,12 +440,14 @@ step_deploy() {
         for dir in bin sbin etc lib root usr var; do
             [ -d "/$dir" ] && cp -a "/$dir" /mnt/target/ >/dev/null 2>&1
         done
+        mkdir -p /mnt/target/usr/lib /mnt/target/lib64 >/dev/null 2>&1
+        ln -sf /lib/libc.musl-x86_64.so.1 /mnt/target/lib/ld-musl-x86_64.so.1 >/dev/null 2>&1
+        ln -sf /lib/ld-musl-x86_64.so.1 /mnt/target/lib64/ld-linux-x86-64.so.2 >/dev/null 2>&1
         rm -f /mnt/target/usr/bin/kesinst >/dev/null 2>&1
 
         if ! copy_boot_kernel; then
             echo "Could not find /boot/vmlinuz on any USB, CD or ISO media!" > /tmp/deploy_fail.flag
         fi
-
         if [ ! -f /tmp/deploy_fail.flag ]; then
             echo "60"
             echo "XXX"
@@ -488,7 +487,7 @@ step_deploy() {
             cp /etc/resolv.conf /mnt/target/etc/resolv.conf >/dev/null 2>&1
 
             [ ! -f /mnt/target/etc/shadow ] && echo "root::0:0:99999:7:::" > /mnt/target/etc/shadow && chmod 600 /mnt/target/etc/shadow
-            [ -n "$ROOT_PASS" ] && echo "root:${ROOT_PASS}" | chroot /mnt/target /usr/sbin/chpasswd >/dev/null 2>&1
+            [ -n "$ROOT_PASS" ] && echo "root:${ROOT_PASS}" | chroot /mnt/target /usr/sbin/chpasswd >/dev/null 2>&1 || true
 
             echo "75"
             echo "XXX"
@@ -503,8 +502,8 @@ step_deploy() {
             chroot /mnt/target /usr/bin/kespkg install -y $PKGS >>/tmp/deploy_err.log 2>&1 || true
 
             if [ -n "$NEW_USER" ]; then
-                chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER" >/dev/null 2>&1
-                echo "${NEW_USER}:${USER_PASS}" | chroot /mnt/target /usr/sbin/chpasswd >/dev/null 2>&1
+                chroot /mnt/target /usr/sbin/adduser -D -s /bin/sh "$NEW_USER" >/dev/null 2>&1 || true
+                echo "${NEW_USER}:${USER_PASS}" | chroot /mnt/target /usr/sbin/chpasswd >/dev/null 2>&1 || true
                 for grp in wheel audio video input netdev; do
                     chroot /mnt/target /usr/sbin/addgroup "$NEW_USER" "$grp" >/dev/null 2>&1 || true
                 done
@@ -521,7 +520,7 @@ step_deploy() {
             echo "Installing GRUB2 bootloader ($BOOT_MODE)..."
             echo "XXX"
 
-            mkdir -p /mnt/target/etc/default >/dev/null 2>&1
+            mkdir -p /mnt/target/etc/default /mnt/target/boot/grub >/dev/null 2>&1
             cat << EOF > /mnt/target/etc/default/grub
 GRUB_TIMEOUT=3
 GRUB_DISTRIBUTOR="KestrelLinux"
@@ -531,15 +530,30 @@ GRUB_DISABLE_OS_PROBER=true
 EOF
 
             if [ "$BOOT_MODE" = "UEFI" ]; then
-                if ! chroot /mnt/target grub-install --target=x86_64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram >>/tmp/deploy_err.log 2>&1; then
+                if ! grub-install --target=x86_64-efi --efi-directory=/mnt/target/boot/efi --boot-directory=/mnt/target/boot --removable --no-nvram >>/tmp/deploy_err.log 2>&1; then
                     echo "GRUB UEFI installation failed!" > /tmp/deploy_fail.flag
                 fi
             else
-                if ! chroot /mnt/target grub-install --target=i386-pc --boot-directory=/boot "$TARGET_DISK" >>/tmp/deploy_err.log 2>&1; then
+                if ! grub-install --target=i386-pc --boot-directory=/mnt/target/boot "$TARGET_DISK" >>/tmp/deploy_err.log 2>&1; then
                     echo "GRUB BIOS installation failed!" > /tmp/deploy_fail.flag
                 fi
             fi
-            chroot /mnt/target grub-mkconfig -o /boot/grub/grub.cfg >>/tmp/deploy_err.log 2>&1 || true
+
+            cat << EOF > /mnt/target/boot/grub/grub.cfg
+set timeout=3
+set default=0
+
+menuentry "KestrelLinux 3.0 (x86_64)" {
+    insmod gzio
+    insmod part_gpt
+    insmod part_msdos
+    insmod ext2
+    insmod xfs
+    search --no-floppy --fs-uuid --set=root ${ROOT_UUID}
+    linux /boot/vmlinuz-6.8 root=UUID=${ROOT_UUID} ro rootwait loglevel=3 console=tty1
+    initrd /boot/initramfs-6.8.img
+}
+EOF
         fi
 
         [ "$BOOT_MODE" = "UEFI" ] && [ -n "$EFI_PART" ] && umount /mnt/target/boot/efi >/dev/null 2>&1 || true
@@ -552,7 +566,7 @@ EOF
         echo "Done!"
         echo "XXX"
         sleep 1
-    ) | tui --title " Deploying KestrelLinux 2.9 " --gauge "Initializing..." 8 64 0
+    ) | tui --title " Deploying KestrelLinux 3.0 " --gauge "Initializing..." 8 64 0
 
     if [ -f /tmp/deploy_fail.flag ]; then
         local ERR_MSG=$(cat /tmp/deploy_fail.flag)
@@ -565,7 +579,7 @@ EOF
 
     rm -f "$DIALOGRC"
     if tui --title " Complete " \
-        --yesno "\nKestrelLinux 2.9 is ready!\n\nRemove installation media and reboot now?" 9 52; then
+        --yesno "\nKestrelLinux 3.0 is ready!\n\nRemove installation media and reboot now?" 9 52; then
         clear
         reboot -f
     fi
@@ -574,7 +588,7 @@ EOF
 }
 
 while true; do
-    CHOICE=$(tui --title " KestrelLinux 2.9 Setup " \
+    CHOICE=$(tui --title " KestrelLinux 3.0 Setup " \
         --extra-button --extra-label "Summary" \
         --cancel-label "Quit" \
         --menu "Firmware: ${BOOT_MODE} | Configure sections and select Deploy:" 18 74 8 \
@@ -584,7 +598,7 @@ while true; do
         "4.Disks"    "Select drive [${TARGET_DISK:-none}] & partition (cfdisk)" \
         "5.Storage"  "Layout [${PART_MODE}/${ROOT_FS}], format & swap [${SWAP_SIZE}]" \
         "6.Services" "Autostart services [web:${SVC_WEB} sshd:${SVC_SSH}]" \
-        "7.Deploy"   "Install tools & write KestrelLinux 2.9 to disk" \
+        "7.Deploy"   "Install tools & write KestrelLinux 3.0 to disk" \
         "8.Quit"     "Return to shell" 3>&1 1>&2 2>&3)
     RET=$?
 
